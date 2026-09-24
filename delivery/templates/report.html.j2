@@ -1,0 +1,54 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ subject }}</title></head>
+<body style="margin:0;padding:0;background:#f9f9f7;font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;color:#0b0b0b;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f9f9f7;"><tr><td align="center" style="padding:24px 12px;">
+<!-- email envelope preview (what the inbox would show) -->
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:720px;margin-bottom:12px;font-size:12px;color:#52514e;">
+  <tr><td style="padding:2px 4px;"><b>Subject:</b> {{ subject }}</td></tr>
+  <tr><td style="padding:2px 4px;"><b>From:</b> {{ email_from }} &nbsp; <b>To:</b> {{ email_to }}</td></tr>
+</table>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:720px;background:#fcfcfb;border:1px solid #e4e3df;border-radius:8px;">
+  <tr><td style="padding:24px 28px 8px;">
+    <div style="font-size:12px;color:#52514e;letter-spacing:.04em;text-transform:uppercase;">RavenStack · Weekly anomaly report</div>
+    <h1 style="font-size:22px;margin:6px 0 4px;">Week of {{ report.week_start }}</h1>
+    <div style="font-size:13px;color:#52514e;">{{ n_confirmed }} cause{{ '' if n_confirmed == 1 else 's' }} confirmed · {{ n_unconfirmed }} need{{ 's' if n_unconfirmed == 1 else '' }} manual investigation</div>
+  </td></tr>
+  <tr><td style="padding:8px 28px 6px;font-size:15px;line-height:1.7;">
+    {%- for s in report.summary_segments or [] -%}
+      {%- if s.tone == 'positive' -%}<span style="background:#e3f3e3;color:#006300;font-weight:600;padding:1px 4px;border-radius:3px;">{{ s.text }}</span>
+      {%- elif s.tone == 'negative' -%}<span style="background:#fbe4e4;color:#a12a2a;font-weight:600;padding:1px 4px;border-radius:3px;">{{ s.text }}</span>
+      {%- else -%}{{ s.text }}{%- endif -%}
+    {%- else -%}{{ report.executive_summary }}{%- endfor -%}
+  </td></tr>
+  <tr><td style="padding:0 28px 16px;font-size:11px;color:#52514e;">
+    <span style="background:#e3f3e3;color:#006300;font-weight:600;padding:1px 4px;border-radius:3px;">good for the business</span>
+    &nbsp;<span style="background:#fbe4e4;color:#a12a2a;font-weight:600;padding:1px 4px;border-radius:3px;">needs attention</span>
+  </td></tr>
+
+  {% for f in report.findings %}
+  <tr><td style="padding:16px 28px;border-top:1px solid #e4e3df;">
+    {% if f.status == 'confirmed' %}
+      <span style="display:inline-block;font-size:11px;font-weight:600;padding:2px 8px;border-radius:10px;background:#e3f3e3;color:#006300;">✓ Cause confirmed</span>
+    {% else %}
+      <span style="display:inline-block;font-size:11px;font-weight:600;padding:2px 8px;border-radius:10px;background:#fdf0d5;color:#8a5a00;">⚠ Cause unconfirmed</span>
+    {% endif %}
+    <span style="font-size:11px;color:#52514e;margin-left:6px;">{{ f.attempts }} retrieval attempt{{ '' if f.attempts == 1 else 's' }}</span>
+    <h2 style="font-size:17px;margin:8px 0 6px;">{{ f.headline }}</h2>
+    {% for c in f.charts %}<img src="{{ img_src(c.path) }}" alt="{{ c.tool }} chart" width="664" style="width:100%;max-width:664px;height:auto;display:block;margin:8px 0;border:1px solid #e4e3df;border-radius:4px;">{% endfor %}
+    <p style="margin:12px 0 8px;font-size:14px;line-height:1.5;"><b>What moved.</b> {{ f.what_moved }}</p>
+    <p style="margin:0 0 8px;font-size:14px;line-height:1.5;"><b>Why.</b> {{ f.why }}</p>
+    <p style="margin:0 0 10px;font-size:14px;line-height:1.5;"><b>Next step.</b> {{ f.recommended_action }}</p>
+    {% if f.sources %}
+    <div style="font-size:12px;color:#52514e;margin-top:6px;"><b>Sources:</b>
+      {% for s in f.sources %}<br>[{{ loop.index }}] {{ s.title }}{% if s.date %} ({{ s.date }}){% endif %} · <code>{{ s.slug }}</code>{% endfor %}
+    </div>
+    {% endif %}
+  </td></tr>
+  {% endfor %}
+
+  <tr><td style="padding:14px 28px 22px;border-top:1px solid #e4e3df;font-size:11px;color:#52514e;line-height:1.5;">
+    Anomalies are detected statistically (|z| ≥ 3 vs the trailing 26 weeks and ≥ 15% deviation). Causes are only stated when a knowledge-base document supports them; otherwise they are marked unconfirmed.
+  </td></tr>
+</table></td></tr></table>
+</body></html>
