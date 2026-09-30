@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Anomaly Agent</title>
+<style>
+  :root { --bg:#f9f9f7; --card:#fcfcfb; --ink:#0b0b0b; --ink2:#52514e; --line:#e4e3df; --accent:#2a78d6;
+          --ok:#006300; --okbg:#e3f3e3; --warn:#8a5a00; --warnbg:#fdf0d5; --bad:#d03b3b; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#0d0d0d; --card:#1a1a19; --ink:#f0efec; --ink2:#c3c2b7;
+          --line:#383835; --accent:#3987e5; --ok:#5fd35f; --okbg:#173317; --warn:#f2c14e; --warnbg:#3a2d0f; } }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:14px/1.45 -apple-system,Segoe UI,Helvetica,Arial,sans-serif; }
+  header { padding:16px 20px; border-bottom:1px solid var(--line); display:flex; gap:12px; align-items:baseline; flex-wrap:wrap; }
+  h1 { font-size:17px; margin:0; } .muted { color:var(--ink2); font-size:12px; }
+  main { display:grid; grid-template-columns:340px 1fr; gap:16px; padding:16px 20px; }
+  @media (max-width:900px) { main { grid-template-columns:1fr; padding:16px; } }
+  section { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:14px; margin-bottom:16px; }
+  h2 { font-size:13px; text-transform:uppercase; letter-spacing:.04em; color:var(--ink2); margin:0 0 10px; }
+  select, button, input[type=file] { font:inherit; color:var(--ink); }
+  select { padding:6px; border:1px solid var(--line); border-radius:6px; background:var(--card); width:100%; }
+  button { padding:7px 12px; border:0; border-radius:6px; background:var(--accent); color:#fff; cursor:pointer; }
+  button.ghost { background:transparent; color:var(--accent); border:1px solid var(--line); }
+  .row { display:flex; gap:8px; align-items:center; margin:8px 0; }
+  .run { padding:8px; border-radius:6px; cursor:pointer; border:1px solid transparent; }
+  .run:hover, .run.sel { border-color:var(--line); background:var(--bg); }
+  .pill { font-size:11px; font-weight:600; padding:1px 7px; border-radius:10px; }
+  .completed { background:var(--okbg); color:var(--ok); } .running,.queued { background:var(--warnbg); color:var(--warn); }
+  .failed { color:var(--bad); border:1px solid var(--bad); }
+  .trace { font:12px/1.5 ui-monospace,Menlo,monospace; max-height:260px; overflow:auto; white-space:pre-wrap; color:var(--ink2); }
+  .trace b { color:var(--ink); }
+  iframe { width:100%; height:80vh; border:1px solid var(--line); border-radius:8px; background:#f9f9f7; }
+  .doc { font-size:12px; padding:3px 0; border-bottom:1px solid var(--line); } .doc:last-child { border:0; }
+  code { font-size:11px; color:var(--ink2); }
+</style></head>
+<body>
+<header><h1>RavenStack Anomaly Agent</h1><span class="muted">detect → hypothesize → retrieve → self-critique → chart → report</span></header>
+<main>
+  <div>
+    <section>
+      <h2>New run</h2>
+      <select id="week"></select>
+      <div class="muted" style="margin-top:6px">Injected test weeks: 2024-11-04 (ads campaign), 2024-12-09 (outage + unexplained downgrades)</div>
+      <div class="row"><button id="go">Run agent</button></div>
+    </section>
+    <section><h2>Runs</h2><div id="runs" class="muted">loading…</div></section>
+    <section>
+      <h2>Knowledge base</h2>
+      <div class="row"><input type="file" id="files" accept=".md" multiple><button class="ghost" id="up">Upload</button></div>
+      <div id="docs"></div>
+    </section>
+  </div>
+  <div>
+    <section id="progress" hidden><h2>Progress</h2><div id="status"></div><div class="trace" id="trace"></div></section>
+    <iframe id="report" title="Email preview" hidden></iframe>
+    <div id="empty" class="muted">Select or start a run to preview its email.</div>
+  </div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+let selected = null, timer = null;
+
+async function j(url, opts) { const r = await fetch(url, opts); if (!r.ok) throw new Error(await r.text()); return r.json(); }
+
+async function loadWeeks() {
+  const weeks = await j("/weeks");
+  $("week").innerHTML = weeks.map(w => `<option ${w === "2024-12-09" ? "selected" : ""}>${w}</option>`).join("");
+}
+async function loadRuns() {
+  const runs = await j("/runs");
+  $("runs").innerHTML = runs.length ? runs.map(r => `<div class="run ${r.id === selected ? "sel" : ""}" data-id="${r.id}">
+      <b>${esc(r.week_start)}</b> <span class="pill ${r.status}">${r.status}</span>
+      ${r.summary ? `<span class="muted"> · ${r.summary.confirmed}/${r.summary.findings} confirmed</span>` : ""}
+      <div class="muted"><code>${r.id}</code> · ${esc(r.created_at)}</div></div>`).join("") : "No runs yet.";
+  document.querySelectorAll(".run").forEach(el => el.onclick = () => select(el.dataset.id));
+}
+async function loadDocs() {
+  const docs = await j("/documents");
+  $("docs").innerHTML = docs.map(d => `<div class="doc"><b>${esc(d.title)}</b>
+     <div class="muted">${d.doc_type}${d.date ? " · " + d.date : ""}${d.season ? " · " + d.season : ""} · <code>${esc(d.slug)}</code></div></div>`).join("");
+}
+async function select(id) {
+  selected = id; clearInterval(timer); await loadRuns(); await poll();
+  timer = setInterval(poll, 1500);
+}
+async function poll() {
+  const r = await j(`/runs/${selected}`);
+  $("progress").hidden = false; $("empty").hidden = true;
+  const where = r.status === "running"
+    ? ` · node <b>${esc(r.current_node)}</b>${r.current_anomaly ? ` · anomaly ${esc(r.current_anomaly)} (attempt ${r.attempt})` : ""} · ${r.anomalies_done ?? 0}/${r.anomalies_total ?? "?"} investigated` : "";
+  $("status").innerHTML = `<span class="pill ${r.status}">${r.status}</span>${where}${r.error ? ` <span style="color:var(--bad)">${esc(r.error)}</span>` : ""}`;
+  $("trace").innerHTML = (r.trace || []).map(e =>
+    `<b>${esc(e.node)}</b>${e.anomaly ? ` [${esc(e.anomaly)} #${e.attempt}]` : ""} ${esc(e.message)}`).join("\n");
+  $("trace").scrollTop = 1e9;
+  if (r.status === "completed" || r.status === "failed") {
+    clearInterval(timer); loadRuns();
+    if (r.status === "completed") { $("report").hidden = false; $("report").src = `/runs/${selected}/report`; }
+  } else { $("report").hidden = true; }
+}
+$("go").onclick = async () => {
+  const r = await j("/runs", {method:"POST", headers:{"content-type":"application/json"},
+                              body: JSON.stringify({week_start: $("week").value})});
+  select(r.id);
+};
+$("up").onclick = async () => {
+  const fd = new FormData(); [...$("files").files].forEach(f => fd.append("files", f));
+  try { await j("/documents", {method:"POST", body: fd}); $("files").value = ""; loadDocs(); }
+  catch (e) { alert(e.message); }
+};
+loadWeeks(); loadRuns(); loadDocs();
+</script>
+</body></html>
