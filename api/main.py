@@ -14,7 +14,8 @@ import uuid
 from pathlib import Path
 
 from fastapi import BackgroundTasks, FastAPI, HTTPException, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from config import KNOWLEDGE_BASE, OUTPUT_DIR
@@ -161,6 +162,16 @@ def get_report(run_id: str, format: str = "html"):
 @app.get("/weeks")
 def weeks():
     return list(load_weekly().week_start)[::-1]
+
+
+@app.get("/dashboard", include_in_schema=False)
+def dashboard():
+    from delivery.dashboard import build_dashboard
+    build_dashboard()  # always fresh
+    return RedirectResponse("/outputs/dashboard.html")
+
+
+app.mount("/outputs", StaticFiles(directory=OUTPUT_DIR), name="outputs")
 
 
 @app.get("/", include_in_schema=False)

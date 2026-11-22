@@ -26,7 +26,9 @@ python -m agent.run 2024-12-09    # CLI: prints each node, writes outputs/emails
 uvicorn api.main:app --reload     # UI at http://localhost:8000, OpenAPI at /docs
 ```
 
-Each week keeps only its latest successful run: re-running a week replaces the old result (pass `--keep-history`, or `keep_history: true` to `POST /runs`, to keep earlier runs for comparison).
+**Reports dashboard:** open `outputs/dashboard.html` (straight from disk, or at http://localhost:8000/dashboard).
+It lists every run. Each run has four tabs: the email, a step-by-step view of each investigation (hypothesis, documents found, critic verdict), a node trace timeline, and the raw JSON files.
+Each week keeps only its latest successful run: re-running a week replaces the old result (pass `--keep-history`, or `keep_history: true` to `POST /runs`, to keep earlier runs for comparison). It rebuilds after every run; to rebuild by hand, run `python -m delivery.dashboard`.
 
 Open `outputs/emails/*.html` in a browser: it is the exact email body, with charts embedded.
 Nothing is sent unless `EMAIL_SEND=true` and SMTP settings are in `.env`.

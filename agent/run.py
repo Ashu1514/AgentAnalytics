@@ -35,6 +35,8 @@ def run_pipeline(week_start: str, run_id: str | None = None, send_email: bool = 
     if not keep_history:
         # Only reached when the run succeeded, so a failed re-run never wipes the last good report.
         _prune_old_runs(week_start, keep=run_id)
+    from delivery.dashboard import build_dashboard
+    build_dashboard()
     return state
 
 

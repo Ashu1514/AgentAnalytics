@@ -1,0 +1,348 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RavenStack Anomaly Reports</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: sticky summary band on top; run list (left) + run detail with tabs (right); stacks on phones. */
+:root {
+  --bg:#f4f4f1; --surface:#fcfcfb; --sunken:#efefeb; --ink:#141413; --ink2:#5a5954; --ink3:#8a8984; --line:#e2e1dc;
+  --accent:#2a78d6; --accent-soft:#e2edfb;
+  --good:#0a6e0a; --good-bg:#e3f3e3; --warn:#8a5a00; --warn-bg:#fcefd3; --bad:#a12a2a; --bad-bg:#fbe4e4;
+  /* node kinds (categorical, fixed order) */
+  --k-data:#7a7973; --k-llm:#2a78d6; --k-rag:#1baf7a; --k-tool:#eb6834; --k-out:#6250d6;
+  --display:"Space Grotesk", "Inter", system-ui, sans-serif;
+  --body:"Inter", -apple-system, "Segoe UI", system-ui, sans-serif;
+  --mono:"JetBrains Mono", ui-monospace, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg:#0f0f0e; --surface:#1a1a19; --sunken:#141413; --ink:#f0efec; --ink2:#c3c2b7; --ink3:#8d8c85; --line:#33332f;
+  --accent:#3987e5; --accent-soft:#16294a;
+  --good:#6fd36f; --good-bg:#15301a; --warn:#f2c14e; --warn-bg:#3a2d0f; --bad:#f08a8a; --bad-bg:#3d1717;
+  --k-data:#a3a29b; --k-llm:#3987e5; --k-rag:#199e70; --k-tool:#d95926; --k-out:#9085e9; color-scheme:dark; } }
+:root[data-theme="dark"] {
+  --bg:#0f0f0e; --surface:#1a1a19; --sunken:#141413; --ink:#f0efec; --ink2:#c3c2b7; --ink3:#8d8c85; --line:#33332f;
+  --accent:#3987e5; --accent-soft:#16294a;
+  --good:#6fd36f; --good-bg:#15301a; --warn:#f2c14e; --warn-bg:#3a2d0f; --bad:#f08a8a; --bad-bg:#3d1717;
+  --k-data:#a3a29b; --k-llm:#3987e5; --k-rag:#199e70; --k-tool:#d95926; --k-out:#9085e9; color-scheme:dark; }
+
+* { box-sizing:border-box; }
+html, body { margin:0; }
+body { background:var(--bg); color:var(--ink); font:14px/1.5 var(--body); }
+.wrap { padding-left:max(20px, env(safe-area-inset-left, 0px)); padding-right:max(20px, env(safe-area-inset-right, 0px)); max-width:1480px; margin:0 auto; }
+h1, h2, h3 { font-family:var(--display); font-weight:600; margin:0; text-wrap:balance; }
+.num { font-variant-numeric:tabular-nums; }
+.eyebrow { font-size:11px; text-transform:uppercase; letter-spacing:.07em; color:var(--ink3); font-weight:600; }
+.muted { color:var(--ink2); } .faint { color:var(--ink3); }
+code, .mono { font-family:var(--mono); font-size:12px; }
+button { font:inherit; color:inherit; cursor:pointer; }
+:focus-visible { outline:2px solid var(--accent); outline-offset:2px; border-radius:4px; }
+
+/* top band */
+header { background:var(--surface); border-bottom:1px solid var(--line); }
+header .wrap { padding-block:18px; display:flex; flex-wrap:wrap; gap:20px 40px; align-items:end; justify-content:space-between; }
+.brand h1 { font-size:22px; }
+.brand p { margin:2px 0 0; color:var(--ink2); font-size:13px; }
+.tiles { display:flex; flex-wrap:wrap; gap:28px; }
+.tile .v { font-family:var(--display); font-size:24px; font-weight:600; line-height:1.1; }
+.tile .l { font-size:12px; color:var(--ink2); }
+.tile.good .v { color:var(--good); } .tile.warn .v { color:var(--warn); }
+
+main.wrap { display:grid; grid-template-columns:320px minmax(0,1fr); gap:20px; padding-block:20px 40px; align-items:start; }
+@media (max-width:920px) { main.wrap { grid-template-columns:1fr; } }
+
+/* run list */
+.list-head { display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; gap:8px; }
+.toggle { display:inline-flex; background:var(--sunken); border:1px solid var(--line); border-radius:8px; padding:2px; }
+.toggle button { border:0; background:transparent; padding:4px 10px; border-radius:6px; font-size:12px; color:var(--ink2); }
+.toggle button[aria-pressed="true"] { background:var(--surface); color:var(--ink); box-shadow:0 1px 2px rgba(0,0,0,.08); }
+.runs { display:flex; flex-direction:column; gap:8px; }
+.run { text-align:left; width:100%; background:var(--surface); border:1px solid var(--line); border-radius:10px; padding:12px 14px; display:grid; gap:6px; }
+.run:hover { border-color:var(--ink3); }
+.run[aria-current="true"] { border-color:var(--accent); box-shadow:0 0 0 1px var(--accent); }
+.run .top { display:flex; justify-content:space-between; align-items:baseline; gap:8px; }
+.run .wk { font-family:var(--display); font-weight:600; font-size:16px; }
+.run .meta { font-size:12px; color:var(--ink3); display:flex; gap:6px; flex-wrap:wrap; }
+.bar { display:flex; height:6px; border-radius:3px; overflow:hidden; gap:2px; background:transparent; }
+.bar span { display:block; height:100%; }
+.bar .c { background:var(--good); } .bar .u { background:var(--warn); }
+
+/* pills */
+.pill { display:inline-flex; align-items:center; gap:5px; font-size:11.5px; font-weight:600; padding:2px 8px; border-radius:999px; white-space:nowrap; }
+.pill.good { background:var(--good-bg); color:var(--good); }
+.pill.warn { background:var(--warn-bg); color:var(--warn); }
+.pill.bad { background:var(--bad-bg); color:var(--bad); }
+.pill.neutral { background:var(--sunken); color:var(--ink2); border:1px solid var(--line); }
+
+/* detail */
+.detail { background:var(--surface); border:1px solid var(--line); border-radius:12px; min-width:0; }
+.d-head { padding:18px 22px 0; display:grid; gap:10px; }
+.d-head .row { display:flex; flex-wrap:wrap; gap:8px 16px; align-items:center; justify-content:space-between; }
+.d-head h2 { font-size:22px; }
+.summary { font-size:15px; line-height:1.65; max-width:80ch; margin:0; }
+.summary .pos { background:var(--good-bg); color:var(--good); font-weight:600; padding:1px 4px; border-radius:3px; }
+.summary .neg { background:var(--bad-bg); color:var(--bad); font-weight:600; padding:1px 4px; border-radius:3px; }
+.tabs { display:flex; gap:2px; border-bottom:1px solid var(--line); padding:0 14px; margin-top:8px; overflow-x:auto; }
+.tabs button { border:0; background:transparent; padding:10px 12px; font-weight:500; color:var(--ink2); border-bottom:2px solid transparent; margin-bottom:-1px; white-space:nowrap; }
+.tabs button[aria-selected="true"] { color:var(--ink); border-bottom-color:var(--accent); }
+.tabs .count { font-size:11px; color:var(--ink3); margin-left:4px; }
+.panel { padding:20px 22px 24px; min-width:0; }
+iframe.email { width:100%; height:78vh; border:1px solid var(--line); border-radius:8px; background:#f9f9f7; }
+
+/* investigation */
+.inv { border:1px solid var(--line); border-radius:10px; margin-bottom:16px; overflow:hidden; }
+.inv-head { padding:14px 16px; display:flex; flex-wrap:wrap; justify-content:space-between; gap:10px; align-items:start; background:var(--sunken); border-bottom:1px solid var(--line); }
+.inv-head h3 { font-size:16px; }
+.inv-head .sub { font-size:12.5px; color:var(--ink2); margin-top:2px; }
+.metrics { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
+.metric { font-size:12px; background:var(--surface); border:1px solid var(--line); border-radius:6px; padding:2px 8px; }
+.metric b { font-variant-numeric:tabular-nums; }
+.steps { list-style:none; margin:0; padding:6px 16px 14px; }
+.step { display:grid; grid-template-columns:28px minmax(0,1fr); gap:12px; padding:12px 0; border-bottom:1px dashed var(--line); }
+.step:last-child { border-bottom:0; }
+.step .n { width:26px; height:26px; border-radius:50%; display:grid; place-items:center; font-weight:600; font-size:12px; background:var(--accent-soft); color:var(--accent); }
+.kv { display:grid; grid-template-columns:96px minmax(0,1fr); gap:6px 12px; font-size:13.5px; }
+.kv dt { color:var(--ink3); font-size:12px; padding-top:2px; }
+.kv dd { margin:0; min-width:0; }
+.docs { display:flex; flex-wrap:wrap; gap:6px; }
+.doc { font-size:12px; border:1px solid var(--line); border-radius:6px; padding:2px 7px; background:var(--surface); }
+.doc.used { border-color:var(--good); color:var(--good); background:var(--good-bg); font-weight:600; }
+.doc .t { color:var(--ink3); font-weight:400; }
+.conf { display:inline-flex; gap:3px; vertical-align:middle; margin-left:6px; }
+.conf i { width:9px; height:9px; border-radius:2px; background:var(--line); display:block; }
+.conf i.on { background:var(--ink2); }
+.final { margin:0 16px 14px; padding:10px 12px; border-radius:8px; font-size:13px; }
+.final.good { background:var(--good-bg); color:var(--good); } .final.warn { background:var(--warn-bg); color:var(--warn); }
+.charts { display:grid; grid-template-columns:repeat(auto-fill, minmax(260px, 1fr)); gap:10px; padding:0 16px 16px; }
+.charts img { width:100%; border:1px solid var(--line); border-radius:6px; background:#fcfcfb; display:block; }
+
+/* trace */
+.legend { display:flex; flex-wrap:wrap; gap:10px 18px; font-size:12px; color:var(--ink2); margin-bottom:14px; }
+.legend span::before, .node::before { content:""; display:inline-block; width:8px; height:8px; border-radius:50%; background:var(--kc); margin-right:6px; vertical-align:1px; }
+.legend span { --kc:var(--k-data); }
+.timeline { list-style:none; margin:0; padding:0; border-left:2px solid var(--line); margin-left:6px; }
+.timeline li { position:relative; padding:6px 0 10px 18px; display:grid; grid-template-columns:72px 150px minmax(0,1fr); gap:10px; font-size:13px; align-items:baseline; }
+.timeline li::before { content:""; position:absolute; left:-6px; top:12px; width:10px; height:10px; border-radius:50%; background:var(--kc); border:2px solid var(--surface); }
+.timeline .time { font-family:var(--mono); font-size:11.5px; color:var(--ink3); }
+.node { font-weight:600; font-size:12.5px; }
+.timeline .msg { min-width:0; overflow-wrap:anywhere; color:var(--ink2); }
+.timeline .ctx { font-family:var(--mono); font-size:11px; color:var(--ink3); display:block; }
+@media (max-width:640px) { .timeline li { grid-template-columns:1fr; gap:2px; } .kv { grid-template-columns:1fr; } }
+
+/* raw */
+.files { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:16px; }
+.files a { font-size:13px; text-decoration:none; color:var(--accent); border:1px solid var(--line); border-radius:8px; padding:6px 10px; background:var(--surface); }
+.files a:hover { border-color:var(--accent); }
+details { border:1px solid var(--line); border-radius:8px; margin-bottom:10px; background:var(--sunken); }
+summary { cursor:pointer; padding:10px 12px; font-weight:600; font-size:13px; display:flex; justify-content:space-between; align-items:center; gap:8px; }
+.copy { border:1px solid var(--line); background:var(--surface); border-radius:6px; padding:2px 8px; font-size:12px; font-weight:500; }
+pre { margin:0; padding:12px; overflow:auto; max-height:60vh; font:12px/1.5 var(--mono); border-top:1px solid var(--line); background:var(--surface); }
+.empty { padding:40px 20px; text-align:center; color:var(--ink2); }
+@media (prefers-reduced-motion: no-preference) { .run, .tabs button { transition:border-color .12s, box-shadow .12s, color .12s; } }
+</style></head>
+<body>
+<header><div class="wrap">
+  <div class="brand">
+    <h1>RavenStack Anomaly Reports</h1>
+    <p>Every agent run: the leadership email, how each anomaly was investigated, and the full node trace. Generated {{ generated }}.</p>
+  </div>
+  <div class="tiles" id="tiles"></div>
+</div></header>
+
+<main class="wrap">
+  <aside>
+    <div class="list-head">
+      <span class="eyebrow">Runs</span>
+      <div class="toggle" role="group" aria-label="Which runs to list">
+        <button id="f-latest" aria-pressed="true">Latest per week</button>
+        <button id="f-all" aria-pressed="false">All runs</button>
+      </div>
+    </div>
+    <div class="runs" id="runs"></div>
+  </aside>
+  <section class="detail" id="detail"></section>
+</main>
+
+<script id="runs-data" type="application/json">{{ data }}</script>
+<script>
+const RUNS = JSON.parse(document.getElementById("runs-data").textContent);
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const NODE_KIND = {
+  load_data:["k-data","Loads weekly metrics"], detect_anomalies:["k-data","Statistical anomaly check"],
+  build_hypothesis:["k-llm","LLM proposes a cause + search query"], retrieve_context:["k-rag","Searches the knowledge base"],
+  self_critique:["k-llm","LLM judges if the docs explain it"], generate_chart:["k-tool","LLM picks charts, code draws them"],
+  synthesize_report:["k-out","LLM writes the report"], send_email:["k-out","Renders the email"],
+};
+const THEME = {revenue:"Revenue", trial:"Trials", acquisition:"Acquisition", churn:"Churn", support:"Support", usage:"Product usage"};
+let filter = "latest", current = null, tab = "email";
+try { tab = localStorage.getItem("rs-tab") || "email"; } catch (e) {}
+
+const findings = r => r.report.findings || [];
+const confirmed = r => findings(r).filter(f => f.status === "confirmed").length;
+const fmtTime = iso => new Date(iso).toLocaleString([], {month:"short", day:"numeric", hour:"2-digit", minute:"2-digit"});
+const pct = v => v == null ? "n/a" : (v >= 0 ? "+" : "") + (v * 100).toFixed(0) + "%";
+
+function visibleRuns() {
+  if (filter === "all") return RUNS;
+  const seen = new Set();
+  return RUNS.filter(r => !seen.has(r.week_start) && seen.add(r.week_start))
+             .sort((a, b) => b.week_start.localeCompare(a.week_start));
+}
+
+function renderTiles() {
+  const latest = (() => { const s = new Set(); return RUNS.filter(r => !s.has(r.week_start) && s.add(r.week_start)); })();
+  const f = latest.reduce((a, r) => a + findings(r).length, 0);
+  const c = latest.reduce((a, r) => a + confirmed(r), 0);
+  $("tiles").innerHTML = [
+    [RUNS.length, "agent runs"], [latest.length, "weeks reported"], [f, "anomalies investigated"],
+    [c, "causes confirmed", "good"], [f - c, "need manual review", "warn"],
+  ].map(([v, l, cls]) => `<div class="tile ${cls || ""}"><div class="v num">${v}</div><div class="l">${l}</div></div>`).join("");
+}
+
+function renderList() {
+  const runs = visibleRuns();
+  $("runs").innerHTML = runs.length ? runs.map(r => {
+    const n = findings(r).length, c = confirmed(r);
+    return `<button class="run" data-id="${r.id}" aria-current="${current && r.id === current.id}">
+      <div class="top"><span class="wk num">Week of ${esc(r.week_start)}</span>
+        ${n ? `<span class="pill ${c === n ? "good" : "warn"}">${c}/${n} explained</span>` : `<span class="pill good">All normal</span>`}</div>
+      ${n ? `<div class="bar" aria-hidden="true">${findings(r).map(f => `<span class="${f.status === "confirmed" ? "c" : "u"}" style="flex:1"></span>`).join("")}</div>` : ""}
+      <div class="meta num"><span>${fmtTime(r.created)}</span><span>·</span><code>${r.id}</code></div>
+    </button>`;
+  }).join("") : `<div class="empty">No runs yet. Run <code>python -m agent.run 2024-12-09</code>.</div>`;
+  document.querySelectorAll(".run").forEach(b => b.onclick = () => select(b.dataset.id));
+}
+
+function summaryHTML(rep) {
+  const segs = rep.summary_segments;
+  if (!segs) return esc(rep.executive_summary);
+  return segs.map(s => s.tone === "positive" ? `<span class="pos">${esc(s.text)}</span>`
+    : s.tone === "negative" ? `<span class="neg">${esc(s.text)}</span>` : esc(s.text)).join("");
+}
+
+function select(id) {
+  current = RUNS.find(r => r.id === id) || visibleRuns()[0];
+  if (!current) { $("detail").innerHTML = `<div class="empty">No reports found in outputs/runs.</div>`; return; }
+  if (location.hash !== "#run-" + current.id) history.replaceState(null, "", "#run-" + current.id);
+  renderList(); renderDetail();
+}
+
+function renderDetail() {
+  const r = current, n = findings(r).length, c = confirmed(r);
+  const tabs = [["email","Email"], ["investigation","Investigation", n], ["trace","Trace", r.trace.length], ["raw","Raw files", r.files.length]];
+  $("detail").innerHTML = `
+    <div class="d-head">
+      <div class="row">
+        <div><div class="eyebrow">Weekly anomaly report</div><h2 class="num">Week of ${esc(r.week_start)}</h2></div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          ${c ? `<span class="pill good">✓ ${c} cause${c > 1 ? "s" : ""} confirmed</span>` : ""}
+          ${n - c ? `<span class="pill warn">⚠ ${n - c} need${n - c === 1 ? "s" : ""} manual review</span>` : ""}
+          <span class="pill neutral num">${fmtTime(r.created)}</span>
+        </div>
+      </div>
+      <p class="summary">${summaryHTML(r.report)}</p>
+    </div>
+    <div class="tabs" role="tablist">${tabs.map(([k, l, cnt]) =>
+      `<button role="tab" data-tab="${k}" aria-selected="${tab === k}">${l}${cnt != null ? `<span class="count num">${cnt}</span>` : ""}</button>`).join("")}</div>
+    <div class="panel" id="panel"></div>`;
+  document.querySelectorAll("[data-tab]").forEach(b => b.onclick = () => {
+    tab = b.dataset.tab; try { localStorage.setItem("rs-tab", tab); } catch (e) {}
+    renderDetail();
+  });
+  ({email:renderEmail, investigation:renderInvestigation, trace:renderTrace, raw:renderRaw}[tab] || renderEmail)();
+}
+
+const base = () => `runs/${current.id}/`;
+
+function renderEmail() {
+  $("panel").innerHTML = current.files.includes("email.html")
+    ? `<iframe class="email" title="Email preview" src="${base()}email.html"></iframe>`
+    : `<div class="empty">This run predates the email.html output. Open the Raw files tab for its report.</div>`;
+}
+
+function conf(n) { return `<span class="conf" aria-label="confidence ${n} of 5">${[1,2,3,4,5].map(i => `<i class="${i <= n ? "on" : ""}"></i>`).join("")}</span>`; }
+
+function renderInvestigation() {
+  const inv = current.investigation;
+  if (!inv) { $("panel").innerHTML = `<div class="empty">Step-by-step investigation data was not recorded for this older run. Re-run the week to see it.</div>`; return; }
+  if (!inv.investigations.length) { $("panel").innerHTML = `<div class="empty">No anomalies this week, so nothing was investigated.</div>`; return; }
+  const finding = id => findings(current).find(f => f.group_id === id) || {};
+  $("panel").innerHTML = `<p class="muted" style="margin:0 0 14px">Each anomaly goes through up to 3 attempts: the agent guesses a cause, searches the knowledge base, and a critic checks whether the documents really explain it. It only states a cause when the critic accepts one.</p>` +
+  inv.investigations.map(x => {
+    const ok = x.status === "confirmed", p = x.primary, f = finding(x.id);
+    return `<article class="inv">
+      <div class="inv-head">
+        <div style="min-width:0">
+          <div class="eyebrow">${esc(THEME[x.theme] || x.theme)}</div>
+          <h3>${esc(f.headline || p.label)}</h3>
+          <div class="metrics">${x.members.map(m => `<span class="metric">${esc(m.label)}: <b>${(+m.value).toLocaleString(undefined, {maximumFractionDigits: 3})}</b> <span class="faint">z ${m.z_score > 0 ? "+" : ""}${m.z_score}</span></span>`).join("")}</div>
+          <div class="sub num">vs last month ${pct(p.baselines.pct_vs_last_month)} · vs 6-month avg ${pct(p.baselines.pct_vs_last_6_months)} · vs year ago ${pct(p.baselines.pct_vs_year_ago)}</div>
+        </div>
+        <span class="pill ${ok ? "good" : "warn"}">${ok ? "✓ Cause confirmed" : "⚠ Cause unconfirmed"}</span>
+      </div>
+      <ol class="steps">${x.attempts.map(a => {
+        const used = new Set(a.critique.supporting_doc_slugs || []);
+        return `<li class="step"><span class="n" aria-label="Attempt ${a.attempt}">${a.attempt}</span>
+          <dl class="kv">
+            ${a.rationale ? `<dt>Hypothesis</dt><dd>${esc(a.rationale)}</dd>` : ""}
+            <dt>Searched for</dt><dd>“${esc(a.query)}” <span class="faint">in ${a.doc_types.map(t => t.replace("_", " ")).join(", ")}</span></dd>
+            ${a.retrieved ? `<dt>Found</dt><dd class="docs">${a.retrieved.map(d => `<span class="doc ${used.has(d.slug) ? "used" : ""}" title="${esc(d.slug)}">${used.has(d.slug) ? "✓ " : ""}${esc(d.title)} <span class="t">${d.doc_type.replace("_", " ")}</span></span>`).join("")}</dd>` : ""}
+            <dt>Critic</dt><dd><span class="pill ${a.critique.sufficient ? "good" : "bad"}">${a.critique.sufficient ? "Explains it" : "Not enough"}</span>${conf(a.critique.confidence)}<div class="muted" style="margin-top:4px">${esc(a.critique.reasoning)}</div></dd>
+          </dl></li>`;
+      }).join("")}</ol>
+      <div class="final ${ok ? "good" : "warn"}">${ok
+        ? `<b>Confirmed</b> after ${x.attempts.length} attempt${x.attempts.length > 1 ? "s" : ""}. Source: ${x.supporting_docs.map(d => esc(d.title) + (d.date ? ` (${d.date})` : "")).join(", ")}`
+        : `<b>Not confirmed</b> after ${x.attempts.length} attempts. The report says “cause unconfirmed” instead of guessing.`}</div>
+      <div class="charts">${x.charts.map(c => `<img loading="lazy" src="${base()}${esc(c.file)}" alt="${esc(c.tool)} chart">`).join("")}</div>
+    </article>`;
+  }).join("");
+}
+
+function renderTrace() {
+  const t = current.trace;
+  const kinds = [["k-data","Data / statistics (no LLM)"],["k-llm","LLM reasoning"],["k-rag","Knowledge-base search"],["k-tool","Chart tool call"],["k-out","Report & email"]];
+  $("panel").innerHTML = `
+    <div class="legend">${kinds.map(([k, l]) => `<span style="--kc:var(--${k})">${l}</span>`).join("")}</div>
+    ${t.length ? `<ol class="timeline">${t.map(e => {
+      const [k, what] = NODE_KIND[e.node] || ["k-data", ""];
+      return `<li style="--kc:var(--${k})">
+        <span class="time num">${esc((e.ts || "").slice(11))}</span>
+        <span><span class="node" style="--kc:var(--${k})">${esc(e.node)}</span><span class="ctx">${esc(what)}</span></span>
+        <span class="msg">${e.anomaly ? `<span class="ctx">${esc(e.anomaly)} · attempt ${e.attempt}</span>` : ""}${esc(e.message)}</span>
+      </li>`;
+    }).join("")}</ol>` : `<div class="empty">No trace recorded.</div>`}`;
+}
+
+function renderRaw() {
+  const blocks = [["trace.json", current.trace], ["investigation.json", current.investigation], ["report.json", current.report]].filter(([, v]) => v);
+  $("panel").innerHTML = `
+    <div class="files">${current.files.map(f => `<a href="${base()}${f}" target="_blank" rel="noopener">Open ${f}</a>`).join("")}</div>
+    ${blocks.map(([name, v], i) => `<details ${i === 0 ? "open" : ""}><summary><span class="mono">${name}</span>
+      <button class="copy" data-i="${i}">Copy</button></summary><pre>${esc(JSON.stringify(v, null, 2))}</pre></details>`).join("")}`;
+  document.querySelectorAll(".copy").forEach(b => b.onclick = async ev => {
+    ev.preventDefault();
+    const text = JSON.stringify(blocks[+b.dataset.i][1], null, 2);
+    try { await navigator.clipboard.writeText(text); b.textContent = "Copied"; }
+    catch (e) { b.textContent = "Select the text below"; }
+    setTimeout(() => b.textContent = "Copy", 1500);
+  });
+}
+
+function setFilter(f) {
+  filter = f;
+  $("f-latest").setAttribute("aria-pressed", f === "latest"); $("f-all").setAttribute("aria-pressed", f === "all");
+  renderList();
+}
+$("f-latest").onclick = () => setFilter("latest");
+$("f-all").onclick = () => setFilter("all");
+window.addEventListener("hashchange", () => select(location.hash.replace("#run-", "")));
+
+renderTiles();
+// the toggle only matters when some week has several runs (--keep-history)
+if (new Set(RUNS.map(r => r.week_start)).size === RUNS.length) document.querySelector(".toggle").hidden = true;
+const fromHash = location.hash.startsWith("#run-") && RUNS.find(r => r.id === location.hash.slice(5));
+if (fromHash && !visibleRuns().includes(fromHash)) setFilter("all");
+select(fromHash ? fromHash.id : (visibleRuns()[0] || {}).id);
+</script>
+</body></html>
