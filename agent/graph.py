@@ -1,13 +1,3 @@
-"""The investigation graph.
-
-load_data -> detect_anomalies -+-> build_hypothesis -> retrieve_context -> self_critique
-                               |        ^                                       |
-                               |        +---- insufficient & retries left ------+
-                               |                                                | sufficient / out of retries
-                               |        +-- more anomalies -- generate_chart <--+
-                               |        v                        | done
-                               +-----------------------> synthesize_report -> send_email -> END
-"""
 from langgraph.graph import END, START, StateGraph
 
 from agent import nodes
