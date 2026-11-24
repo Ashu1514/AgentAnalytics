@@ -34,11 +34,13 @@ def _filter_for(doc_type: str, week_start: str) -> Filter:
     return Filter(must=must)
 
 
-def retrieve(query: str, week_start: str, doc_types: list[str] | None = None) -> list[dict]:
+def retrieve(query: str, week_start: str, doc_types: list[str] | None = None,
+             provider: str = "openai") -> list[dict]:
+    """Search the provider's own collection (its embeddings must match the query's)."""
     doc_types = doc_types or list(PER_TYPE_K)
     results = []
     for doc_type in doc_types:
-        hits = store().similarity_search_with_score(
+        hits = store(provider).similarity_search_with_score(
             query, k=PER_TYPE_K.get(doc_type, 3), filter=_filter_for(doc_type, week_start))
         for doc, score in hits:
             m = doc.metadata
