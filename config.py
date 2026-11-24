@@ -17,11 +17,8 @@ OUTPUT_DIR.mkdir(exist_ok=True)
 
 # --- vector store ---
 QDRANT_URL = os.getenv("QDRANT_CLIENT", "http://localhost:6333")
-COLLECTION = os.getenv("BUSINESS_DOCS_COLLECTION", "saas_knowledge_base")
-EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "text-embedding-3-large")
 
-# --- LLM ---
-OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-5.4-mini")
+# --- models: chosen per provider (OpenAI / AWS Bedrock), see providers.py ---
 
 # --- agent ---
 MAX_RETRIES = 2            # self-critique retries per anomaly (so up to 3 attempts)
