@@ -34,6 +34,10 @@
       <span style="display:inline-block;font-size:11px;font-weight:600;padding:2px 8px;border-radius:10px;background:#fdf0d5;color:#8a5a00;">⚠ Cause unconfirmed</span>
     {% endif %}
     <span style="font-size:11px;color:#52514e;margin-left:6px;">{{ f.attempts }} retrieval attempt{{ '' if f.attempts == 1 else 's' }}</span>
+    {% if f.guardrail and f.guardrail.passed is not none %}
+      {% if f.guardrail.passed %}<span style="display:inline-block;font-size:11px;font-weight:600;padding:2px 8px;border-radius:10px;background:#e8f0fb;color:#1c5aa6;margin-left:6px;">Bedrock grounding check passed{% if f.guardrail.grounding %} · {{ '%.2f' % f.guardrail.grounding.score }}{% endif %}</span>
+      {% else %}<span style="display:inline-block;font-size:11px;font-weight:600;padding:2px 8px;border-radius:10px;background:#fbe4e4;color:#a12a2a;margin-left:6px;">Bedrock grounding check failed{% if f.guardrail.grounding %} · {{ '%.2f' % f.guardrail.grounding.score }}{% endif %}{% if f.guardrail.enforced %} · downgraded{% endif %}</span>{% endif %}
+    {% endif %}
     <h2 style="font-size:17px;margin:8px 0 6px;">{{ f.headline }}</h2>
     {% for c in f.charts %}<img src="{{ img_src(c.path) }}" alt="{{ c.tool }} chart" width="664" style="width:100%;max-width:664px;height:auto;display:block;margin:8px 0;border:1px solid #e4e3df;border-radius:4px;">{% endfor %}
     <p style="margin:12px 0 8px;font-size:14px;line-height:1.5;"><b>What moved.</b> {{ f.what_moved }}</p>
@@ -49,6 +53,7 @@
 
   <tr><td style="padding:14px 28px 22px;border-top:1px solid #e4e3df;font-size:11px;color:#52514e;line-height:1.5;">
     Anomalies are detected statistically (|z| ≥ 3 vs the trailing 26 weeks and ≥ 15% deviation). Causes are only stated when a knowledge-base document supports them; otherwise they are marked unconfirmed.
+    {% if report.provider_label %}<br>Generated with {{ report.provider_label }} · {{ report.model }} · embeddings {{ report.embedding_model }}{% if report.guardrail and report.guardrail.enabled %} · Bedrock Guardrail {{ report.guardrail.guardrail_id }} v{{ report.guardrail.version }}{% endif %}.{% endif %}
   </td></tr>
 </table></td></tr></table>
 </body></html>
