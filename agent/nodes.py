@@ -6,19 +6,27 @@ Anti-bluffing is enforced in code, not just in prompts:
   * a critique that says `sufficient` but cites no retrieved doc is downgraded
   * citations in the final report are filtered to docs the critic accepted
   * an unconfirmed anomaly's `why` is forced to carry the 'cause unconfirmed' label
+  * on AWS Bedrock, a managed Guardrail contextual-grounding check scores every
+    finding against its source data and documents (agent/guardrail.py)
+
+Provider-agnostic: nodes never name a vendor. The run's provider ("openai" or
+"bedrock") arrives in config["configurable"]["provider"] and providers.py
+builds the matching chat model / embeddings / collection.
 """
 import datetime as dt
 import json
+import time
 from pathlib import Path
 
 from langchain_core.messages import HumanMessage, SystemMessage
-from langchain_openai import ChatOpenAI
+from langchain_core.runnables import RunnableConfig
 
 from agent.charts import CHART_TOOLS, breakdown_chart, trend_chart
 from agent.schemas import Hypothesis, Report, RetrievalCritique
 from agent.state import AgentState
-from config import MAX_ANOMALIES, MAX_RETRIES, OPENAI_MODEL
+from config import MAX_ANOMALIES, MAX_RETRIES
 from pipeline.detector import detect, group_anomalies, load_breakdown, load_weekly
+from providers import chat_model, tool_choice_any
 from rag.retriever import retrieve
 
 UNCONFIRMED = "Cause unconfirmed, needs manual investigation."
@@ -29,14 +37,28 @@ DOMAIN_FACTS = """Known facts about RavenStack data (verified, do not contradict
 - Churn reason_code has no historic seasonal spike; a Q4 rise in raw churn counts was explained by a larger active base.
 - Trials carry $0 MRR."""
 
-_llm = None
+def provider_of(config: RunnableConfig | None) -> str:
+    return ((config or {}).get("configurable") or {}).get("provider", "openai")
 
 
-def llm() -> ChatOpenAI:
-    global _llm
-    if _llm is None:
-        _llm = ChatOpenAI(model=OPENAI_MODEL)
-    return _llm
+def _usage(raw, provider: str, started: float) -> dict:
+    """Latency + token counts per LLM call, so providers can be compared run by run."""
+    u = getattr(raw, "usage_metadata", None) or {}
+    return {"provider": provider, "ms": round((time.perf_counter() - started) * 1000),
+            "tokens_in": u.get("input_tokens"), "tokens_out": u.get("output_tokens")}
+
+
+def ask(schema, msgs, config: RunnableConfig | None):
+    """Structured-output call on the run's provider. Returns (parsed, usage)."""
+    p = provider_of(config)
+    t = time.perf_counter()
+    for tries in (1, 2):  # smaller models occasionally return unparseable output: retry once
+        out = chat_model(p).with_structured_output(schema, include_raw=True).invoke(msgs)
+        if out.get("parsed") is not None:
+            usage = _usage(out["raw"], p, t)
+            usage["retried"] = tries > 1
+            return out["parsed"], usage
+    raise ValueError(f"{schema.__name__}: model output did not parse twice ({out.get('parsing_error')})")
 
 
 def _ev(node: str, msg: str, state: AgentState | None = None, **extra) -> list[dict]:
@@ -87,9 +109,9 @@ def detect_anomalies(state: AgentState) -> dict:
             "trace": _ev("detect_anomalies", msg)}
 
 
-def retrieve_context(state: AgentState) -> dict:
+def retrieve_context(state: AgentState, config: RunnableConfig) -> dict:
     h = state["hypothesis"]
-    docs = retrieve(h["query"], state["week_start"], h["doc_types"])
+    docs = retrieve(h["query"], state["week_start"], h["doc_types"], provider=provider_of(config))
     merged = {d["slug"]: d for d in state.get("retrieved", [])}
     new = [d["slug"] for d in docs if d["slug"] not in merged]
     for d in docs:
@@ -100,7 +122,7 @@ def retrieve_context(state: AgentState) -> dict:
 
 
 # ---------------------------------------------------------------- LLM nodes
-def build_hypothesis(state: AgentState) -> dict:
+def build_hypothesis(state: AgentState, config: RunnableConfig) -> dict:
     g = state["anomaly_groups"][state["current"]]
     attempt = state.get("attempt", 0) + 1
     history = ""
@@ -120,13 +142,13 @@ def build_hypothesis(state: AgentState) -> dict:
             "field names, no dates.\n\n" + DOMAIN_FACTS)),
         HumanMessage(content=f"Anomaly (attempt {attempt}):\n{_anomaly_brief(g)}{history}"),
     ]
-    h: Hypothesis = llm().with_structured_output(Hypothesis).invoke(msgs)
+    h, usage = ask(Hypothesis, msgs, config)
     return {"hypothesis": h.model_dump(), "attempt": attempt,
             "trace": _ev("build_hypothesis", f"query={h.query!r} types={h.doc_types}",
-                         {**state, "attempt": attempt})}
+                         {**state, "attempt": attempt}, llm=usage)}
 
 
-def self_critique(state: AgentState) -> dict:
+def self_critique(state: AgentState, config: RunnableConfig) -> dict:
     g = state["anomaly_groups"][state["current"]]
     docs = state["retrieved"]
     msgs = [
@@ -146,7 +168,7 @@ def self_critique(state: AgentState) -> dict:
             f"Anomaly:\n{_anomaly_brief(g)}\n\nCurrent hypothesis: {state['hypothesis']['rationale']}\n\n"
             f"Retrieved documents:\n{_docs_block(docs) or '(none)'}")),
     ]
-    c: RetrievalCritique = llm().with_structured_output(RetrievalCritique).invoke(msgs)
+    c, usage = ask(RetrievalCritique, msgs, config)
     crit = c.model_dump()
     valid = {d["slug"] for d in docs}
     crit["supporting_doc_slugs"] = [s for s in crit["supporting_doc_slugs"] if s in valid]
@@ -161,10 +183,10 @@ def self_critique(state: AgentState) -> dict:
         "critique": crit}]
     return {"critique": crit, "attempts_log": log,
             "trace": _ev("self_critique", f"sufficient={crit['sufficient']} confidence={crit['confidence']}: "
-                         f"{crit['reasoning'][:200]}", state)}
+                         f"{crit['reasoning'][:200]}", state, llm=usage)}
 
 
-def generate_chart(state: AgentState) -> dict:
+def generate_chart(state: AgentState, config: RunnableConfig) -> dict:
     """Agent-invoked tool call: the LLM picks chart type + params, code draws it."""
     g = state["anomaly_groups"][state["current"]]
     out_dir = Path(state["out_dir"])
@@ -175,9 +197,12 @@ def generate_chart(state: AgentState) -> dict:
                                "Call the tools; do not answer in text.")),
         HumanMessage(content=f"Anomaly:\n{_anomaly_brief(g)}\n\nAvailable breakdowns (metric:dimension): {dims}"),
     ]
-    charts, notes = [], []
+    charts, notes, usage = [], [], None
+    p = provider_of(config)
     try:
-        ai = llm().bind_tools(CHART_TOOLS, tool_choice="required").invoke(msgs)
+        t = time.perf_counter()
+        ai = chat_model(p).bind_tools(CHART_TOOLS, tool_choice=tool_choice_any(p)).invoke(msgs)
+        usage = _usage(ai, p, t)
         calls = ai.tool_calls[:2]
     except Exception as e:  # tool-calling failure should not kill the investigation
         calls, notes = [], [f"tool selection failed: {e}"]
@@ -211,10 +236,10 @@ def generate_chart(state: AgentState) -> dict:
             "current": state["current"] + 1, "attempt": 0, "attempts_log": [], "retrieved": [],
             "hypothesis": None, "critique": None,
             "trace": _ev("generate_chart", f"{[c['tool'] for c in charts]} status={investigation['status']}"
-                         + (f" notes={notes}" if notes else ""), state)}
+                         + (f" notes={notes}" if notes else ""), state, llm=usage)}
 
 
-def synthesize_report(state: AgentState) -> dict:
+def synthesize_report(state: AgentState, config: RunnableConfig) -> dict:
     invs = state.get("investigations", [])
     if not invs:
         report = {"summary_segments": [
@@ -223,6 +248,7 @@ def synthesize_report(state: AgentState) -> dict:
             "findings": []}
         report["executive_summary"] = "".join(s["text"] for s in report["summary_segments"])
         report["week_start"] = state["week_start"]
+        report.update(_run_meta(config))
         return {"report": report, "trace": _ev("synthesize_report", "no anomalies")}
 
     blocks = []
@@ -253,7 +279,7 @@ def synthesize_report(state: AgentState) -> dict:
             "and anything needing follow-up are negative.\n\n" + DOMAIN_FACTS)),
         HumanMessage(content=f"Week of {state['week_start']}\n\n" + "\n\n".join(blocks)),
     ]
-    r: Report = llm().with_structured_output(Report).invoke(msgs)
+    r, usage = ask(Report, msgs, config)
     report = r.model_dump()
 
     by_id = {inv["group"]["id"]: inv for inv in invs}
@@ -289,10 +315,26 @@ def synthesize_report(state: AgentState) -> dict:
         "".join(x["text"] for x in report["summary_segments"]),
         json.dumps([inv["group"] for inv in invs]) + json.dumps(fixed, default=str))
     report["executive_summary"] = "".join(s["text"] for s in report["summary_segments"])  # plain-text email part
+    report.update(_run_meta(config))
+    events = []
+    if report["provider"] == "bedrock":
+        from agent.guardrail import check_findings
+        gr = check_findings(fixed, by_id)
+        report["guardrail"] = gr
+        if gr.get("enabled"):
+            events = _ev("guardrail", gr["message"], llm={"provider": "bedrock", "ms": gr["ms"]})
     warn = f" WARNING ungrounded numbers in summary: {report['summary_warnings']}" if report["summary_warnings"] else ""
     return {"report": report, "trace": _ev("synthesize_report",
                                            f"{len(fixed)} findings, "
-                                           f"{sum(f['status'] == 'confirmed' for f in fixed)} confirmed{warn}")}
+                                           f"{sum(f['status'] == 'confirmed' for f in fixed)} confirmed{warn}",
+                                           llm=usage) + events}
+
+
+def _run_meta(config: RunnableConfig | None) -> dict:
+    from providers import profile
+    p = profile(provider_of(config))
+    return {"provider": p.name, "provider_label": p.label, "model": p.chat_model,
+            "embedding_model": p.embedding_model}
 
 
 def _ungrounded_numbers(summary: str, source: str) -> list[str]:
