@@ -2,52 +2,34 @@
 
     uvicorn api.main:app --reload       ->  http://localhost:8000  (UI)  /docs (OpenAPI)
 
-Async job pattern: POST /runs returns a run id immediately; the graph runs in
+Async job pattern: POST /runs returns a run id immediately; the report runs in
 a BackgroundTask (fine for a POC; a real deployment would use a job queue).
-Run state is kept in memory AND mirrored to outputs/runs/<id>/run.json, so
-GET /runs/{id} still works after a server restart.
+One report runs every configured provider (OpenAI, AWS Bedrock) in parallel.
+Its status lives in outputs/runs/<id>/run.json, written by agent/run.py, so
+GET /runs/{id} shows live per-provider progress and survives a server restart.
 """
 import datetime as dt
 import json
-import threading
+import time
 import uuid
 from pathlib import Path
 
 from fastapi import BackgroundTasks, FastAPI, HTTPException, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from config import KNOWLEDGE_BASE, OUTPUT_DIR
-from database.ragMetadata import saveHash
 from pipeline.detector import load_weekly
+from providers import PROVIDERS, configured_providers, describe, health
 from rag.indexer import list_documents, parse_markdown, slug_for, sync, upsert_document
 
 app = FastAPI(title="RavenStack Anomaly Agent")
 RUNS_DIR = OUTPUT_DIR / "runs"
-_runs: dict[str, dict] = {}
-_lock = threading.Lock()
 
 
 def _now():
     return dt.datetime.now().isoformat(timespec="seconds")
-
-
-def _save(run: dict) -> None:
-    with _lock:
-        _runs[run["id"]] = run
-        d = RUNS_DIR / run["id"]
-        d.mkdir(parents=True, exist_ok=True)
-        (d / "run.json").write_text(json.dumps(run, indent=2, default=str))
-
-
-def _get(run_id: str) -> dict:
-    if run_id in _runs:
-        return _runs[run_id]
-    f = RUNS_DIR / run_id / "run.json"
-    if f.exists():
-        return json.loads(f.read_text())
-    raise HTTPException(404, f"run {run_id} not found")
 
 
 # ------------------------------------------------------------------ documents
@@ -68,92 +50,110 @@ async def upload_documents(files: list[UploadFile]):
         except ValueError as e:
             raise HTTPException(422, str(e))
         path.write_text(text, encoding="utf-8")
-        upsert_document(doc)
-        saveHash(filePath=path, hash=doc.metadata["fileHash"])
+        providers = upsert_document(doc, path=path)   # embedded into every configured provider's collection
         results.append({"slug": doc.metadata["slug"], "doc_type": doc.metadata["doc_type"],
-                        "title": doc.metadata["title"]})
+                        "title": doc.metadata["title"], "providers": providers})
     return {"indexed": results}
 
 
 @app.get("/documents")
-def get_documents():
+def get_documents(provider: str = "openai"):
+    """Documents in a provider's collection (default: the active provider)."""
     return [{k: m.get(k) for k in ("slug", "title", "doc_type", "date", "season", "related_fields")}
-            for m in list_documents()]
+            for m in list_documents(provider)]
 
 
 @app.post("/documents/sync")
-def sync_documents(force: bool = False):
-    """Re-index knowledge_base/ from disk (incremental unless force=true)."""
-    return sync(force=force)
+def sync_documents(force: bool = False, provider: str | None = None):
+    """Re-index knowledge_base/ from disk into each configured provider (incremental unless force=true)."""
+    return sync(force=force, providers=[provider] if provider else None)
+
+
+# ------------------------------------------------------------------ settings (read-only)
+@app.get("/settings")
+def get_settings():
+    """Both provider configurations. Read-only: every report runs all configured providers."""
+    return {"providers": {p: describe(p) for p in PROVIDERS}}
+
+
+@app.get("/providers/{provider}/health")
+def provider_health(provider: str):
+    """Live check (one tiny embedding + chat call, plus the guardrail on Bedrock)."""
+    if provider not in PROVIDERS:
+        raise HTTPException(404, f"unknown provider {provider}")
+    return health(provider)
 
 
 # ------------------------------------------------------------------ runs
 class RunRequest(BaseModel):
     week_start: str = "2024-12-09"
     send_email: bool = False
-    keep_history: bool = False  # default: a successful run replaces earlier runs of the same week
+    keep_history: bool = False             # default: a successful report replaces earlier ones of the same week
+    providers: list[str] | None = None     # default: every configured provider, in parallel
+
+
+def _read_run(run_id: str) -> dict:
+    f = RUNS_DIR / run_id / "run.json"
+    if not f.exists():
+        raise HTTPException(404, f"run {run_id} not found")
+    for _ in range(3):  # the run thread may be mid-write
+        try:
+            return json.loads(f.read_text())
+        except json.JSONDecodeError:
+            time.sleep(0.05)
+    raise HTTPException(503, "run status is being written, retry")
 
 
 def _execute(run_id: str, req: RunRequest) -> None:
-    from agent.run import run_pipeline  # heavy import, keep API startup fast
-    run = _get(run_id)
-    run.update(status="running", started_at=_now())
-    _save(run)
-
-    def on_update(state: dict):
-        trace = state.get("trace", [])
-        last = trace[-1] if trace else {}
-        groups = state.get("anomaly_groups") or []
-        run.update(current_node=last.get("node"), current_anomaly=last.get("anomaly"),
-                   attempt=last.get("attempt"), anomalies_total=len(groups),
-                   anomalies_done=len(state.get("investigations") or []), trace=trace)
-        _save(run)
-
+    from agent.run import run_report  # heavy import, keep API startup fast
     try:
-        final = run_pipeline(req.week_start, run_id=run_id, send_email=req.send_email,
-                             on_update=on_update, keep_history=req.keep_history)
-        with _lock:  # forget pruned runs held in memory
-            for rid in [k for k, v in _runs.items() if k != run_id and v.get("week_start") == req.week_start
-                        and v.get("status") not in ("queued", "running") and not (RUNS_DIR / k).exists()]:
-                del _runs[rid]
-        run.update(status="completed", finished_at=_now(), current_node=None,
-                   email=final.get("email"),
-                   summary={"findings": len(final["report"]["findings"]),
-                            "confirmed": sum(f["status"] == "confirmed" for f in final["report"]["findings"])})
+        run_report(req.week_start, run_id=run_id, providers=req.providers,
+                   send_email=req.send_email, keep_history=req.keep_history)
     except Exception as e:
-        run.update(status="failed", finished_at=_now(), error=f"{type(e).__name__}: {e}")
-    _save(run)
+        d = _read_run(run_id)
+        d.update(status="failed", error=f"{type(e).__name__}: {e}"[:600])
+        (RUNS_DIR / run_id / "run.json").write_text(json.dumps(d, indent=2))
 
 
 @app.post("/runs", status_code=202)
 def create_run(req: RunRequest, background: BackgroundTasks):
+    """Start one report for a week: every configured provider runs in parallel."""
     if req.week_start not in set(load_weekly().week_start):
         raise HTTPException(422, f"week_start {req.week_start} is not a Monday in the rollup range")
+    providers = req.providers or configured_providers()
+    bad = [p for p in providers if p not in configured_providers()]
+    if bad or not providers:
+        raise HTTPException(422, f"not configured: {bad or 'no provider'}")
+    req.providers = providers
     run_id = uuid.uuid4().hex[:12]
-    _save({"id": run_id, "week_start": req.week_start, "status": "queued", "created_at": _now(), "trace": []})
+    d = RUNS_DIR / run_id
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "run.json").write_text(json.dumps({
+        "id": run_id, "week_start": req.week_start, "status": "queued", "created_at": _now(),
+        "providers": {p: {"status": "queued"} for p in providers}}, indent=2))
     background.add_task(_execute, run_id, req)
-    return {"id": run_id, "status": "queued", "poll": f"/runs/{run_id}"}
+    return {"id": run_id, "status": "queued", "providers": providers, "poll": f"/runs/{run_id}"}
 
 
 @app.get("/runs")
 def list_runs():
-    ids = {p.name for p in RUNS_DIR.glob("*") if (p / "run.json").exists()} | set(_runs)
-    runs = [_get(i) for i in ids]
-    return sorted(({k: r.get(k) for k in ("id", "week_start", "status", "created_at", "summary")} for r in runs),
+    runs = [_read_run(p.name) for p in RUNS_DIR.glob("*") if (p / "run.json").exists()]
+    return sorted(({k: r.get(k) for k in ("id", "week_start", "status", "created_at")}
+                   | {"providers": {p: {k: v.get(k) for k in ("status", "summary", "error")}
+                                    for p, v in r.get("providers", {}).items()}} for r in runs),
                   key=lambda r: r["created_at"] or "", reverse=True)
 
 
 @app.get("/runs/{run_id}")
 def get_run(run_id: str):
-    return _get(run_id)
+    return _read_run(run_id)
 
 
 @app.get("/runs/{run_id}/report")
-def get_report(run_id: str, format: str = "html"):
-    run = _get(run_id)
-    if run["status"] != "completed":
-        raise HTTPException(409, f"run is {run['status']}")
-    d = RUNS_DIR / run_id
+def get_report(run_id: str, provider: str = "openai", format: str = "html"):
+    d = RUNS_DIR / run_id / provider
+    if not (d / "report.json").exists():
+        raise HTTPException(409, f"no {provider} report for run {run_id} (status: {_read_run(run_id)['status']})")
     if format == "json":
         return JSONResponse(json.loads((d / "report.json").read_text()))
     return HTMLResponse((d / "email.html").read_text())
@@ -176,4 +176,4 @@ app.mount("/outputs", StaticFiles(directory=OUTPUT_DIR), name="outputs")
 
 @app.get("/", include_in_schema=False)
 def ui():
-    return FileResponse(Path(__file__).parent / "static" / "index.html")
+    return RedirectResponse("/dashboard")
