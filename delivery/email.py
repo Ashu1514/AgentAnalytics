@@ -1,12 +1,12 @@
 """Render the report as the leadership email.
 
-By default nothing is sent. Each run writes, in outputs/runs/<run_id>/:
+By default nothing is sent. Each provider's run writes, in outputs/runs/<run_id>/<provider>/:
   email.html   the exact email body, charts embedded as base64, so it is fully
                self-contained and opens in any browser for review
   report.json  structured report (findings, status, citations, charts)
   report.eml   the real MIME message (images as cid: attachments, which is how
                mail clients need them) for when SMTP is turned on
-and a browsable copy at outputs/emails/<week>_<run_id>.html.
+and a browsable copy at outputs/emails/<week>_<run_id>_<provider>.html.
 
 To actually send later: set EMAIL_SEND=true plus SMTP_HOST/SMTP_USER/
 SMTP_PASSWORD/EMAIL_TO in .env. No code change needed.
@@ -74,7 +74,8 @@ def deliver(report: dict, out_dir: Path, send: bool = True) -> dict:
     (out_dir / "email.html").write_text(html)
     emails_dir = OUTPUT_DIR / "emails"
     emails_dir.mkdir(exist_ok=True)
-    browsable = emails_dir / f"{report['week_start']}_{out_dir.name}.html"
+    # out_dir is outputs/runs/<run_id>/<provider>
+    browsable = emails_dir / f"{report['week_start']}_{out_dir.parent.name}_{out_dir.name}.html"
     browsable.write_text(html)
     (out_dir / "report.eml").write_bytes(bytes(build_message(report)))
 

@@ -1,6 +1,8 @@
 """Chart tools. The LLM *chooses* which chart and parameters via a tool call
 (see nodes.generate_chart); these functions do the deterministic drawing.
 The LLM never generates plotting code or numbers itself."""
+import functools
+import threading
 from pathlib import Path
 from typing import Literal
 
@@ -20,6 +22,18 @@ BLUE, ORANGE, BAND, CRITICAL = "#2a78d6", "#eb6834", "#cde2fb", "#d03b3b"
 
 MetricName = Literal[tuple(METRICS)]  # type: ignore[valid-type]
 
+# pyplot keeps global state and is not thread-safe. Both providers run in
+# parallel threads, so drawing is serialised (it takes milliseconds).
+_PLOT_LOCK = threading.Lock()
+
+
+def _locked(fn):
+    @functools.wraps(fn)
+    def wrapper(*a, **kw):
+        with _PLOT_LOCK:
+            return fn(*a, **kw)
+    return wrapper
+
 
 def _style(ax, title):
     ax.set_facecolor(SURFACE)
@@ -34,6 +48,7 @@ def _style(ax, title):
     ax.set_title(title, loc="left", color=INK, fontsize=11, fontweight="bold")
 
 
+@_locked
 def trend_chart(metric: str, week_start: str, out_dir: Path, weeks_back: int = 26,
                 show_baseline_band: bool = True, compare_year_ago: bool = False) -> str:
     w = load_weekly()
@@ -66,6 +81,7 @@ def trend_chart(metric: str, week_start: str, out_dir: Path, weeks_back: int = 2
     return str(path)
 
 
+@_locked
 def breakdown_chart(metric: str, week_start: str, out_dir: Path, dimension: str) -> str:
     rows = [r for r in load_breakdown(metric, week_start) if r["dimension"] == dimension]
     if not rows:
