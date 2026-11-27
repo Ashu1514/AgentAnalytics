@@ -1,0 +1,316 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RavenStack Report Comparison</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+{% include "_base.css.j2" %}
+.back { font-size:13px; text-decoration:none; color:var(--ink2); }
+.back:hover { color:var(--accent); }
+.title-row { display:flex; flex-wrap:wrap; gap:8px 16px; align-items:baseline; justify-content:space-between; }
+.title-row h1 { font-size:26px; }
+/* side-by-side columns: one per provider, stacked on narrow screens */
+.cols { display:grid; grid-template-columns:repeat(var(--n, 2), minmax(0, 1fr)); gap:16px; }
+@media (max-width:980px) { .cols { grid-template-columns:minmax(0, 1fr); } }
+.pcol { background:var(--surface); border:1px solid var(--line); border-radius:12px; padding:16px; display:grid; gap:10px; align-content:start; min-width:0; border-top:3px solid var(--pc, var(--line)); }
+.pcol.openai { --pc:var(--p-openai); } .pcol.bedrock { --pc:var(--p-bedrock); }
+.pcol .hd { display:flex; flex-wrap:wrap; gap:6px 10px; align-items:center; justify-content:space-between; }
+.prov.big { font-family:var(--display); font-size:17px; }
+.stats { display:flex; flex-wrap:wrap; gap:6px 14px; font-size:12px; color:var(--ink2); }
+.stats b { color:var(--ink); font-variant-numeric:tabular-nums; }
+.files { display:flex; flex-wrap:wrap; gap:6px; }
+.files a { font-size:12px; text-decoration:none; border:1px solid var(--line); border-radius:6px; padding:2px 8px; }
+
+nav.tabs { position:sticky; top:env(safe-area-inset-top, 0px); z-index:5; background:var(--bg); border-bottom:1px solid var(--line); }
+nav.tabs .wrap { display:flex; gap:2px; overflow-x:auto; }
+nav.tabs a { text-decoration:none; padding:12px 14px; font-weight:500; color:var(--ink2); border-bottom:2px solid transparent; margin-bottom:-1px; white-space:nowrap; }
+nav.tabs a[aria-current="page"] { color:var(--ink); border-bottom-color:var(--accent); }
+main.wrap { padding-block:20px 56px; display:grid; gap:18px; }
+.lead { margin:0; color:var(--ink2); max-width:95ch; }
+
+iframe.email { width:100%; height:80vh; border:1px solid var(--line); border-radius:8px; background:#f9f9f7; display:block; }
+.colhead { display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px; }
+
+/* investigation */
+.group { border:1px solid var(--line); border-radius:12px; overflow:hidden; background:var(--surface); }
+.group-h { padding:14px 16px; background:var(--sunken); border-bottom:1px solid var(--line); display:grid; gap:6px; }
+.group-h h3 { font-size:16px; }
+.metrics { display:flex; flex-wrap:wrap; gap:6px; }
+.metric { font-size:12px; background:var(--surface); border:1px solid var(--line); border-radius:6px; padding:2px 8px; }
+.metric b { font-variant-numeric:tabular-nums; }
+.group .cols { padding:14px 16px; gap:20px; }
+.cell { min-width:0; display:grid; gap:8px; align-content:start; }
+.cell + .cell { border-left:1px dashed var(--line); padding-left:20px; }
+@media (max-width:980px) { .cell + .cell { border-left:0; padding-left:0; border-top:1px dashed var(--line); padding-top:14px; } }
+.steps { list-style:none; margin:0; padding:0; }
+.step { display:grid; grid-template-columns:26px minmax(0,1fr); gap:10px; padding:10px 0; border-bottom:1px dashed var(--line); }
+.step:last-child { border-bottom:0; }
+.step .n { width:24px; height:24px; border-radius:50%; display:grid; place-items:center; font-weight:600; font-size:12px; background:var(--accent-soft); color:var(--accent); }
+.kv { display:grid; grid-template-columns:86px minmax(0,1fr); gap:5px 10px; font-size:13px; margin:0; }
+.kv dt { color:var(--ink3); font-size:12px; padding-top:2px; }
+.kv dd { margin:0; min-width:0; overflow-wrap:anywhere; }
+.docs { display:flex; flex-wrap:wrap; gap:5px; }
+.doc { font-size:11.5px; border:1px solid var(--line); border-radius:6px; padding:1px 6px; background:var(--surface); }
+.doc.used { border-color:var(--good); color:var(--good); background:var(--good-bg); font-weight:600; }
+.conf { display:inline-flex; gap:3px; vertical-align:middle; margin-left:6px; }
+.conf i { width:8px; height:8px; border-radius:2px; background:var(--line); display:block; }
+.conf i.on { background:var(--ink2); }
+.final { padding:9px 11px; border-radius:8px; font-size:13px; }
+.final.good { background:var(--good-bg); color:var(--good); } .final.warn { background:var(--warn-bg); color:var(--warn); }
+.gr { font-size:12px; color:var(--ink2); }
+.charts { display:grid; gap:8px; }
+.charts img { width:100%; border:1px solid var(--line); border-radius:6px; background:#fcfcfb; display:block; }
+.finding p { margin:0 0 6px; font-size:13.5px; line-height:1.5; }
+
+/* trace */
+.legend { display:flex; flex-wrap:wrap; gap:8px 16px; font-size:12px; color:var(--ink2); }
+.legend span::before { content:""; display:inline-block; width:8px; height:8px; border-radius:50%; background:var(--kc); margin-right:6px; }
+.timeline { list-style:none; margin:0; padding:0; border-left:2px solid var(--line); margin-left:6px; }
+.timeline li { position:relative; padding:6px 0 10px 16px; display:grid; grid-template-columns:62px minmax(0,1fr); gap:4px 10px; font-size:12.5px; }
+.timeline li::before { content:""; position:absolute; left:-6px; top:11px; width:10px; height:10px; border-radius:50%; background:var(--kc); border:2px solid var(--surface); }
+.timeline .time { font-family:var(--mono); font-size:11px; color:var(--ink3); padding-top:1px; }
+.timeline .node { font-weight:600; }
+.timeline .msg { color:var(--ink2); overflow-wrap:anywhere; }
+.timeline .ctx { font-family:var(--mono); font-size:10.5px; color:var(--ink3); display:block; }
+
+/* comparison */
+.tbl { overflow-x:auto; border:1px solid var(--line); border-radius:10px; background:var(--surface); }
+.cmp { width:100%; border-collapse:collapse; font-size:13px; }
+.cmp th, .cmp td { text-align:left; padding:9px 12px; border-bottom:1px solid var(--line); vertical-align:top; }
+.cmp tr:last-child td { border-bottom:0; }
+.cmp th { font-size:11px; text-transform:uppercase; letter-spacing:.06em; color:var(--ink3); font-weight:600; }
+.cmp td.k { color:var(--ink2); width:28%; }
+.verdict { font-size:15px; margin:0; }
+</style></head>
+<body>
+<header class="top"><div class="wrap">
+  <a class="back" href="../../dashboard.html">← All reports</a>
+  <div class="title-row">
+    <h1 class="num" id="title"></h1>
+    <div class="actions"><span class="actions" id="meta"></span>
+      <button class="hbtn primary" id="open-rerun" type="button">↻ Re-run this week</button></div>
+  </div>
+  <div class="cols" id="pheads"></div>
+</div></header>
+<nav class="tabs" aria-label="Report views"><div class="wrap" id="tabs"></div></nav>
+<main class="wrap" id="panel"></main>
+
+<dialog id="dlg-rerun" aria-labelledby="rr-title">
+  <div class="dlg-h"><h2 id="rr-title">Re-run this week?</h2><button class="x" data-close aria-label="Close">×</button></div>
+  <div class="dlg-b" id="rr-body"></div>
+  <div class="dlg-f"><span class="faint mono" id="rr-hint"></span>
+    <div class="actions"><button class="hbtn" data-close type="button" id="rr-cancel">Cancel</button>
+      <button class="hbtn primary" id="rr-start" type="button">Delete and re-run</button></div>
+  </div>
+</dialog>
+
+<script id="report-data" type="application/json">{{ data }}</script>
+<script>
+const R = JSON.parse(document.getElementById("report-data").textContent);
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const PROV = {openai:"OpenAI", bedrock:"AWS Bedrock"};
+const ORDER = ["openai", "bedrock"].filter(p => R.providers[p]);
+const P = ORDER.map(k => ({key: k, ...R.providers[k]}));
+document.documentElement.style.setProperty("--n", Math.max(P.length, 1));
+const THEME = {revenue:"Revenue", trial:"Trials", acquisition:"Acquisition", churn:"Churn", support:"Support", usage:"Product usage"};
+const NODE_KIND = {load_data:"k-data", detect_anomalies:"k-data", build_hypothesis:"k-llm", retrieve_context:"k-rag",
+  self_critique:"k-llm", generate_chart:"k-tool", synthesize_report:"k-out", send_email:"k-out", guardrail:"k-rag"};
+const fmtTime = iso => iso ? new Date(iso).toLocaleString([], {month:"short", day:"numeric", hour:"2-digit", minute:"2-digit"}) : "";
+const pct = v => v == null ? "n/a" : (v >= 0 ? "+" : "") + (v * 100).toFixed(0) + "%";
+const findings = p => (p.report && p.report.findings) || [];
+const confirmed = p => findings(p).filter(f => f.status === "confirmed").length;
+const provTag = p => `<span class="prov"><span class="dot ${p.key}"></span>${esc(PROV[p.key])}</span>`;
+const pill = (ok, yes, no) => `<span class="pill ${ok ? "good" : "warn"}">${ok ? yes : no}</span>`;
+
+function stats(p) {
+  const calls = (p.trace || []).filter(e => e.llm && e.node !== "guardrail");
+  const sum = k => calls.reduce((a, e) => a + (e.llm[k] || 0), 0);
+  const gr = p.report && p.report.guardrail;
+  return {calls: calls.length, secs: sum("ms") / 1000, tin: sum("tokens_in"), tout: sum("tokens_out"),
+    hasTok: calls.some(e => e.llm.tokens_in != null),
+    attempts: findings(p).reduce((a, f) => a + (f.attempts || 0), 0),
+    guard: gr && gr.enabled ? `${gr.checked - gr.flagged.length - gr.errors.length}/${gr.checked} grounded` : null};
+}
+function summaryHTML(rep) {
+  const segs = rep.summary_segments;
+  if (!segs) return esc(rep.executive_summary);
+  return segs.map(s => s.tone === "positive" ? `<span class="pos">${esc(s.text)}</span>`
+    : s.tone === "negative" ? `<span class="neg">${esc(s.text)}</span>` : esc(s.text)).join("");
+}
+function failed(p) {
+  return `<div class="note bad"><b>${esc(PROV[p.key])} ${esc(p.status)}.</b> ${esc(p.error || "No report was produced.")}</div>`;
+}
+
+/* ---------------- header: one column per provider ---------------- */
+function renderHead() {
+  $("title").textContent = `Week of ${R.week_start}`;
+  document.title = `RavenStack ${R.week_start} Comparison`;
+  $("meta").innerHTML = `<span class="pill ${R.status === "completed" ? "neutral" : "warn"}">${esc(R.status)}</span>
+    <span class="pill neutral num">${fmtTime(R.created)}</span><span class="pill neutral mono">${esc(R.id)}</span>`;
+  $("pheads").innerHTML = P.map(p => {
+    if (!p.report) return `<div class="pcol ${p.key}"><div class="hd">${provTag(p).replace('class="prov"', 'class="prov big"')}</div>${failed(p)}</div>`;
+    const r = p.report, n = findings(p).length, c = confirmed(p), s = stats(p);
+    return `<div class="pcol ${p.key}">
+      <div class="hd">${provTag(p).replace('class="prov"', 'class="prov big"')}
+        <span class="actions">${n ? pill(c === n, `✓ ${c}/${n} explained`, `${c}/${n} explained`) : `<span class="pill good">All normal</span>`}
+        ${s.guard ? `<span class="pill ${r.guardrail.flagged.length ? "bad" : "good"}">Guardrail ${s.guard}</span>` : ""}</span></div>
+      <div class="stats"><span>model <b class="mono">${esc(r.model || "n/a")}</b></span><span>embeddings <b class="mono">${esc(r.embedding_model || "n/a")}</b></span></div>
+      <div class="stats"><span><b>${s.calls}</b> LLM calls</span><span><b>${s.secs.toFixed(1)} s</b> LLM time</span>
+        ${s.hasTok ? `<span><b>${s.tin.toLocaleString()}</b> in / <b>${s.tout.toLocaleString()}</b> out tokens</span>` : ""}<span><b>${s.attempts}</b> retrieval attempts</span></div>
+      <p class="summary">${summaryHTML(r)}</p>
+      <div class="files">${(p.files || []).map(f => `<a href="${p.key}/${f}" target="_blank" rel="noopener">${f}</a>`).join("")}</div>
+    </div>`;
+  }).join("");
+}
+
+/* ---------------- tabs (hash routed) ---------------- */
+const TABS = [["email", "Email"], ["investigation", "Investigation"], ["trace", "Trace"], ["comparison", "Comparison"]];
+function route() {
+  const t = (TABS.find(([k]) => location.hash === "#" + k) || TABS[0])[0];
+  $("tabs").innerHTML = TABS.map(([k, l]) => `<a href="#${k}" ${k === t ? 'aria-current="page"' : ""}>${l}</a>`).join("");
+  ({email: renderEmail, investigation: renderInvestigation, trace: renderTrace, comparison: renderComparison}[t])();
+}
+
+function renderEmail() {
+  $("panel").innerHTML = `<p class="lead">The exact email each provider would send to leadership. Same data and prompts; only the model differs.</p>
+    <div class="cols">${P.map(p => `<div><div class="colhead">${provTag(p)}<span class="faint mono">${esc((p.report || {}).model || "")}</span></div>
+      ${p.files && p.files.includes("email.html") ? `<iframe class="email" title="${esc(PROV[p.key])} email" src="${p.key}/email.html"></iframe>` : failed(p)}</div>`).join("")}</div>`;
+}
+
+function conf(n) { return `<span class="conf" aria-label="confidence ${n} of 5">${[1,2,3,4,5].map(i => `<i class="${i <= n ? "on" : ""}"></i>`).join("")}</span>`; }
+function grLine(g) {
+  if (!g) return "";
+  if (g.passed == null) return `<div class="gr">Bedrock grounding check could not run: ${esc(g.error || "")}</div>`;
+  const s = x => x ? `${x.score} (≥ ${x.threshold})` : "n/a";
+  return `<div class="gr"><span class="pill ${g.passed ? "good" : "bad"}">grounding check ${g.passed ? "passed" : "failed"}</span>${g.enforced ? " · downgraded" : ""} grounding ${s(g.grounding)} · relevance ${s(g.relevance)} · <span class="faint">${esc(g.checked)}</span></div>`;
+}
+function invCell(p, gid) {
+  if (!p.report) return `<div class="cell">${failed(p)}</div>`;
+  const x = ((p.investigation || {}).investigations || []).find(i => i.id === gid);
+  const f = findings(p).find(z => z.group_id === gid);
+  if (!x) return `<div class="cell"><div class="colhead">${provTag(p)}</div><div class="note">Not investigated by this provider.</div></div>`;
+  const ok = x.status === "confirmed";
+  return `<div class="cell"><div class="colhead">${provTag(p)}${pill(ok, "✓ Cause confirmed", "⚠ Cause unconfirmed")}</div>
+    ${f ? `<div class="finding"><p><b>${esc(f.headline)}</b></p><p><span class="faint">Why.</span> ${esc(f.why)}</p></div>` : ""}
+    <ol class="steps">${x.attempts.map(a => {
+      const used = new Set(a.critique.supporting_doc_slugs || []);
+      return `<li class="step"><span class="n" aria-label="Attempt ${a.attempt}">${a.attempt}</span><dl class="kv">
+        <dt>Searched</dt><dd>“${esc(a.query)}” <span class="faint">in ${a.doc_types.map(t => t.replace("_", " ")).join(", ")}</span></dd>
+        <dt>Found</dt><dd class="docs">${a.retrieved.length ? a.retrieved.map(d => `<span class="doc ${used.has(d.slug) ? "used" : ""}" title="${esc(d.slug)}">${used.has(d.slug) ? "✓ " : ""}${esc(d.title)}</span>`).join("") : `<span class="faint">nothing in the date window</span>`}</dd>
+        <dt>Critic</dt><dd><span class="pill ${a.critique.sufficient ? "good" : "bad"}">${a.critique.sufficient ? "Explains it" : "Not enough"}</span>${conf(a.critique.confidence)}<div class="muted" style="margin-top:4px">${esc(a.critique.reasoning)}</div></dd>
+      </dl></li>`; }).join("")}</ol>
+    <div class="final ${ok ? "good" : "warn"}">${ok ? `<b>Confirmed</b> after ${x.attempts.length} attempt${x.attempts.length > 1 ? "s" : ""}: ${x.supporting_docs.map(d => esc(d.title)).join(", ")}`
+      : `<b>Not confirmed</b> after ${x.attempts.length} attempts. Reported as “cause unconfirmed”.`}</div>
+    ${f ? grLine(f.guardrail) : ""}
+    <div class="charts">${x.charts.map(c => `<img loading="lazy" src="${p.key}/${esc(c.file)}" alt="${esc(c.tool)} chart">`).join("")}</div>
+  </div>`;
+}
+function renderInvestigation() {
+  const ids = [...new Set(P.flatMap(p => ((p.investigation || {}).investigations || []).map(i => i.id)))];
+  const groupOf = id => { for (const p of P) { const x = ((p.investigation || {}).investigations || []).find(i => i.id === id); if (x) return x; } };
+  $("panel").innerHTML = `<p class="lead">Detection is deterministic, so both providers investigate the same anomaly groups. Each group shows the two investigations next to each other: the search, what was found, and the critic's verdict per attempt (up to 3).</p>` +
+    (ids.length ? ids.map(id => { const g = groupOf(id), b = g.primary.baselines; return `<section class="group">
+      <div class="group-h"><span class="eyebrow">${esc(THEME[g.theme] || g.theme)}</span><h3>${esc(g.primary.label)}</h3>
+        <div class="metrics">${g.members.map(m => `<span class="metric">${esc(m.label)}: <b>${(+m.value).toLocaleString(undefined, {maximumFractionDigits: 3})}</b> <span class="faint">z ${m.z_score > 0 ? "+" : ""}${m.z_score}</span></span>`).join("")}</div>
+        <div class="faint num" style="font-size:12.5px">vs last month ${pct(b.pct_vs_last_month)} · vs 6-month avg ${pct(b.pct_vs_last_6_months)} · vs year ago ${pct(b.pct_vs_year_ago)}</div></div>
+      <div class="cols">${P.map(p => invCell(p, id)).join("")}</div></section>`; }).join("")
+    : `<div class="empty">No anomalies this week, so nothing was investigated.</div>`);
+}
+
+function renderTrace() {
+  const kinds = [["k-data","Data / statistics"],["k-llm","LLM reasoning"],["k-rag","Retrieval / guardrail"],["k-tool","Chart tool call"],["k-out","Report & email"]];
+  $("panel").innerHTML = `<div class="legend">${kinds.map(([k, l]) => `<span style="--kc:var(--${k})">${l}</span>`).join("")}</div>
+    <div class="cols">${P.map(p => `<div class="pcol ${p.key}"><div class="colhead">${provTag(p)}<span class="faint num">${(p.trace || []).length} events</span></div>
+      ${p.trace && p.trace.length ? `<ol class="timeline">${p.trace.map(e => `<li style="--kc:var(--${NODE_KIND[e.node] || "k-data"})">
+        <span class="time num">${esc((e.ts || "").slice(11))}</span>
+        <span><span class="node">${esc(e.node)}</span>${e.anomaly ? `<span class="ctx">${esc(e.anomaly)} · attempt ${e.attempt}</span>` : ""}
+          <span class="msg">${esc(e.message)}</span>
+          ${e.llm ? `<span class="ctx">${(e.llm.ms / 1000).toFixed(1)} s${e.llm.tokens_in != null ? ` · ${e.llm.tokens_in.toLocaleString()} in / ${(e.llm.tokens_out || 0).toLocaleString()} out` : ""}${e.llm.retried ? " · retried" : ""}</span>` : ""}</span>
+      </li>`).join("")}</ol>` : failed(p)}</div>`).join("")}</div>`;
+}
+
+function renderComparison() {
+  const S = P.map(p => ({...stats(p), r: p.report || {}}));
+  const rows = [["Status", (p) => esc(p.status)], ["Chat model", (p, s) => `<span class="mono">${esc(s.r.model || "n/a")}</span>`],
+    ["Embeddings", (p, s) => `<span class="mono">${esc(s.r.embedding_model || "n/a")}</span>`],
+    ["Anomaly groups", p => findings(p).length], ["Causes confirmed", p => confirmed(p)],
+    ["Retrieval attempts", (p, s) => s.attempts], ["LLM calls", (p, s) => s.calls],
+    ["LLM time", (p, s) => s.calls ? s.secs.toFixed(1) + " s" : "n/a"],
+    ["Tokens", (p, s) => s.hasTok ? `${s.tin.toLocaleString()} in / ${s.tout.toLocaleString()} out` : "n/a"],
+    ["Bedrock Guardrail", (p, s) => s.guard || "not used"]];
+  const ids = [...new Set(P.flatMap(p => findings(p).map(f => f.group_id)))];
+  const done = P.filter(p => p.report);   // only providers that produced a report can agree or disagree
+  const agree = ids.filter(id => new Set(done.map(p => (findings(p).find(f => f.group_id === id) || {}).status)).size === 1);
+  const cell = (p, id) => { const f = findings(p).find(x => x.group_id === id);
+    if (!p.report) return `<span class="faint">no report</span>`;
+    return f ? `${pill(f.status === "confirmed", "✓ confirmed", "⚠ unconfirmed")} <span class="faint">${f.attempts} attempt${f.attempts === 1 ? "" : "s"}</span>${f.sources && f.sources.length ? `<div class="faint" style="margin-top:4px;font-size:12px">${f.sources.map(s => esc(s.title)).join(", ")}</div>` : ""}${f.guardrail && f.guardrail.grounding ? `<div class="faint mono" style="margin-top:4px;font-size:11.5px">grounding ${f.guardrail.grounding.score}</div>` : ""}` : `<span class="faint">not flagged</span>`; };
+  $("panel").innerHTML = `
+    ${done.length > 1 && ids.length ? `<p class="verdict"><span class="pill ${agree.length === ids.length ? "good" : "warn"}">${agree.length}/${ids.length} verdicts agree</span>
+      <span class="muted">${agree.length === ids.length ? "Both providers reached the same confirmed / unconfirmed verdict on every anomaly." : "The providers disagree on at least one anomaly: check its investigation side by side."}</span></p>` : ""}
+    <p class="lead">Same week, same data, same prompts, same graph. The ground-truth question: does each provider confirm the causes that have a document, and refuse to guess the ones that don't?</p>
+    <div class="tbl"><table class="cmp"><thead><tr><th></th>${P.map(p => `<th>${provTag(p)}</th>`).join("")}</tr></thead>
+      <tbody>${rows.map(([l, fn]) => `<tr><td class="k">${l}</td>${P.map((p, i) => `<td class="num">${fn(p, S[i])}</td>`).join("")}</tr>`).join("")}</tbody></table></div>
+    <div class="eyebrow">Verdict per anomaly</div>
+    <div class="tbl"><table class="cmp"><thead><tr><th>Anomaly group</th>${P.map(p => `<th>${provTag(p)}</th>`).join("")}</tr></thead>
+      <tbody>${ids.length ? ids.map(id => `<tr><td class="k mono">${esc(id)}</td>${P.map(p => `<td>${cell(p, id)}</td>`).join("")}</tr>`).join("")
+        : `<tr><td colspan="${P.length + 1}" class="faint">No anomalies this week.</td></tr>`}</tbody></table></div>`;
+}
+
+/* ---------------- re-run (needs the API) ---------------- */
+const LIVE = /^https?:$/.test(location.protocol);
+async function api(path, opts = {}) {
+  const r = await fetch(path, {headers: {"Content-Type": "application/json"}, ...opts});
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(typeof j.detail === "string" ? j.detail : r.statusText);
+  return j;
+}
+let polling = null;
+document.querySelectorAll("dialog [data-close]").forEach(b => b.onclick = () => b.closest("dialog").close());
+function confirmBody() {
+  $("rr-hint").textContent = "";
+  if (!LIVE) {
+    $("rr-body").innerHTML = `<div class="note">This page was opened straight from disk. To re-run, start the API with <code>uvicorn api.main:app</code> and open this report from <code>http://localhost:8000/dashboard</code>.</div>`;
+    $("rr-start").disabled = true; return;
+  }
+  $("rr-start").disabled = false;
+  $("rr-body").innerHTML = `
+    <div class="note bad"><b>This report will be deleted.</b> Its emails, investigations, traces and charts for both providers (report <code>${esc(R.id)}</code>) are removed and replaced by the new run.</div>
+    <p class="muted" style="margin:0">The agent runs week <b class="num">${esc(R.week_start)}</b> again on OpenAI and AWS Bedrock in parallel. The old report is deleted only once the new one has finished; if both providers fail, the old report is kept.</p>
+    <div class="two" id="rr-progress"></div>`;
+}
+function renderProgress(run) {
+  $("rr-progress").innerHTML = Object.entries(run.providers || {}).map(([k, p]) => `
+    <div class="pcard progress"><span class="prov"><span class="dot ${k}"></span>${esc(PROV[k])}
+      <span class="pill ${p.status === "completed" ? "good" : p.status === "failed" ? "bad" : "neutral"}">${esc(p.status)}</span></span>
+      <div class="now">${p.status === "running" ? `${esc(p.current_node || "starting")}${p.current_anomaly ? ` · ${esc(p.current_anomaly)} · attempt ${p.attempt}` : ""}` : ""}
+        ${p.anomalies_total ? `<span class="faint num"> · ${p.anomalies_done}/${p.anomalies_total} anomalies done</span>` : ""}</div>
+      ${p.error ? `<div class="note bad">${esc(p.error)}</div>` : ""}
+      <ol>${(p.recent || []).map(e => `<li><b>${esc(e.node)}</b> ${esc(e.message)}</li>`).join("")}</ol>
+    </div>`).join("");
+}
+$("open-rerun").onclick = () => { if (!polling) confirmBody(); $("dlg-rerun").showModal(); };
+$("rr-start").onclick = async () => {
+  $("rr-start").disabled = true;
+  $("rr-title").textContent = "Re-running…";
+  try {
+    const job = await api("/runs", {method: "POST", body: JSON.stringify({week_start: R.week_start})});
+    $("rr-hint").textContent = `new report ${job.id}`;
+    const tick = async () => {
+      const r = await api(`/runs/${job.id}`);
+      renderProgress(r);
+      if (["completed", "partial"].includes(r.status) && r.view_ready) { clearInterval(polling); polling = null; location.href = `/outputs/runs/${job.id}/view.html`; }
+      if (r.status === "failed") { clearInterval(polling); polling = null; $("rr-title").textContent = "Re-run failed";
+        $("rr-progress").insertAdjacentHTML("beforeend", `<div class="note bad" style="grid-column:1/-1">Both providers failed, so the existing report was kept. ${esc(r.error || "")}</div>`); }
+    };
+    polling = setInterval(() => tick().catch(() => {}), 1500); tick();
+  } catch (e) {
+    $("rr-progress").innerHTML = `<div class="note bad" style="grid-column:1/-1">${esc(e.message)}</div>`;
+    $("rr-start").disabled = false; $("rr-title").textContent = "Re-run this week?";
+  }
+};
+
+renderHead(); route();
+window.addEventListener("hashchange", route);
+</script>
+</body></html>
