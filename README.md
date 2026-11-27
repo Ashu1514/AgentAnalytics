@@ -22,13 +22,16 @@ python -m rag.indexer             # knowledge_base/ -> Qdrant (incremental; --fo
 ## Run
 
 ```bash
-python -m agent.run 2024-12-09    # CLI: prints each node, writes outputs/emails/<week>_<run>.html
+python -m agent.run 2024-12-09    # one report: OpenAI and AWS Bedrock run in parallel
 uvicorn api.main:app --reload     # UI at http://localhost:8000, OpenAPI at /docs
 ```
 
+CLI flags: `--provider openai` (run only one provider), `--email` (also send, if SMTP is configured), `--keep-history`.
+
 **Reports dashboard:** open `outputs/dashboard.html` (straight from disk, or at http://localhost:8000/dashboard).
-It lists every run. Each run has four tabs: the email, a step-by-step view of each investigation (hypothesis, documents found, critic verdict), a node trace timeline, and the raw JSON files.
-Each week keeps only its latest successful run: re-running a week replaces the old result (pass `--keep-history`, or `keep_history: true` to `POST /runs`, to keep earlier runs for comparison). It rebuilds after every run; to rebuild by hand, run `python -m delivery.dashboard`.
+It shows one card per week with both providers' results and whether their verdicts agree. Clicking a card opens that report's own page (`outputs/runs/<id>/view.html`) with four tabs, each showing OpenAI and Bedrock **side by side**: Email, Investigation (aligned per anomaly group: searches, documents found, critic verdicts, charts), Trace, and Comparison (verdict per anomaly, attempts, LLM calls, latency, tokens, guardrail).
+**▶ Run a week** in the menu bar starts a report with live progress for both providers; **⚙ Settings** shows both provider configurations (read-only) with a *Test connection* button for each.
+Each week keeps only its latest report: re-running a week replaces the old one (`--keep-history`, or `keep_history: true` on `POST /runs`, keeps it). If one provider fails (e.g. Bedrock throttling), the other's report is kept and the report is marked *partial*. The pages rebuild after every report; by hand: `python -m delivery.dashboard`.
 
 Open `outputs/emails/*.html` in a browser: it is the exact email body, with charts embedded.
 Nothing is sent unless `EMAIL_SEND=true` and SMTP settings are in `.env`.
@@ -53,6 +56,32 @@ Node-by-node trace of the 2024-12-09 run. The outage anomalies are confirmed on 
 
 <img src="docs/images/agent_trace_2024-12-09.png" alt="Agent trace for 2024-12-09">
 
+## Two providers side by side: OpenAI and AWS Bedrock
+
+The agent is provider-agnostic. The graph, prompts, detector and code guards are identical; `providers.py` decides which vendor runs the models, and every report runs all configured providers in parallel (two threads, one LangGraph run each, provider passed in `config["configurable"]`).
+
+| | OpenAI (default) | AWS Bedrock |
+|---|---|---|
+| Chat model | `gpt-5.4-mini` | any Bedrock chat model, set by `BEDROCK_CHAT_MODEL_ID` (e.g. an EU Claude inference profile) |
+| Embeddings | `text-embedding-3-large`, 3072-d | Amazon Titan Text Embeddings V2, 1024-d |
+| Qdrant collection | `saas_knowledge_base` | `saas_knowledge_base_bedrock` |
+| Extra check | none | **Bedrock Guardrail contextual grounding check** on every finding |
+| Auth | `OPENAI_API_KEY` | standard AWS credential chain (SSO / profile), no keys in `.env` |
+
+Each provider has its own collection because vectors from different embedding models can't be compared. `python -m rag.indexer` indexes every configured provider.
+
+Every LLM call records its latency and token usage in `trace.json`, which feeds the Comparison tab.
+
+**Bedrock Guardrail.** After the report is written, `agent/guardrail.py` sends each finding to `ApplyGuardrail` with its anomaly data and supporting documents as the grounding source. Bedrock returns a GROUNDING score (is the text supported?) and a RELEVANCE score (does it answer "what moved and why?"). By default a failed check is flagged in the email and dashboard; with `BEDROCK_GUARDRAIL_ENFORCE=true` a failed confirmed finding is downgraded to "cause unconfirmed". This is a managed, model-independent second opinion next to the code guards.
+
+**AWS setup**
+
+1. Pick a region (`eu-central-1`). In the Bedrock console, open *Model access* and enable your chat model and *Titan Text Embeddings V2*.
+2. Create an IAM user or SSO role with `infra/iam-policy.json`, then `aws configure sso` (or `aws configure --profile ravenstack`).
+3. In `.env`: `AWS_PROFILE`, `AWS_REGION`, `BEDROCK_CHAT_MODEL_ID` (see `.env.example`).
+4. `python -m infra.bedrock_setup guardrail` creates the guardrail and prints `BEDROCK_GUARDRAIL_ID` / `_VERSION` for `.env`.
+5. `python -m infra.bedrock_setup check` (identity, embeddings, chat, guardrail), then `python -m rag.indexer --provider bedrock`.
+
 ## Test weeks (ground truth)
 
 `pipeline/inject.py` adds deliberate incidents to copies of the raw tables (raw tables are never modified):
@@ -73,16 +102,20 @@ All of these behave as expected.
 pipeline/rollups.py   weekly rollups, as-of join for subscription state (stock vs flow metrics)
 pipeline/detector.py  deterministic: |z| >= 3 vs trailing 26 weeks AND >= 15% deviation;
                       also reports last-month and year-ago baselines; groups correlated flags by theme
-rag/indexer.py        whole-doc embeddings (text-embedding-3-large), frontmatter -> payload,
-                      stable uuid5(slug) ids, sha256 change detection
+providers.py          provider registry: chat model, embeddings, collection per provider; active-provider setting
+rag/indexer.py        whole-doc embeddings, frontmatter -> payload, one collection per provider,
+                      stable uuid5(slug) ids, sha256 change detection (tracked per provider)
 rag/retriever.py      metadata filter FIRST (business_event: date within ±14 days;
                       seasonal_pattern: matching quarter), then similarity
 agent/graph.py        LangGraph: load_data → detect_anomalies → [build_hypothesis → retrieve_context
                       → self_critique ↺ (max 2 retries)] → generate_chart → … → synthesize_report → send_email
 agent/nodes.py        node implementations + anti-bluff guards enforced in code
 agent/charts.py       matplotlib tools; the LLM picks chart + params via tool call
+agent/guardrail.py    Bedrock Guardrail contextual grounding check on each finding (Bedrock runs)
 delivery/email.py     Jinja template → email.html (inline images) + report.eml
-api/main.py           FastAPI: /documents, /runs (BackgroundTasks), /runs/{id}, /runs/{id}/report
+api/main.py           FastAPI: /documents, /runs (BackgroundTasks), /runs/{id}, /runs/{id}/report,
+                      /settings (read-only provider config), /providers/{p}/health
+infra/                Bedrock setup script (guardrail + checks) and least-privilege IAM policy
 ```
 
 Anti-bluffing is enforced in code, not only in prompts:
