@@ -9,6 +9,7 @@ Anti-bluffing is enforced in code, not just in prompts:
 """
 import datetime as dt
 import json
+import time
 from pathlib import Path
 
 from langchain_core.messages import HumanMessage, SystemMessage
@@ -37,6 +38,26 @@ def llm() -> ChatOpenAI:
     if _llm is None:
         _llm = ChatOpenAI(model=OPENAI_MODEL)
     return _llm
+
+
+def _usage(raw, started: float) -> dict:
+    """Latency + token counts per LLM call (shown in the trace, summed per run)."""
+    u = getattr(raw, "usage_metadata", None) or {}
+    return {"model": OPENAI_MODEL, "ms": round((time.perf_counter() - started) * 1000),
+            "tokens_in": u.get("input_tokens"), "tokens_out": u.get("output_tokens")}
+
+
+def ask(schema, msgs):
+    """Structured-output call. Returns (parsed, usage). Retries once if the
+    output doesn't parse, instead of failing the whole run."""
+    t = time.perf_counter()
+    for tries in (1, 2):
+        out = llm().with_structured_output(schema, include_raw=True).invoke(msgs)
+        if out.get("parsed") is not None:
+            usage = _usage(out["raw"], t)
+            usage["retried"] = tries > 1
+            return out["parsed"], usage
+    raise ValueError(f"{schema.__name__}: model output did not parse twice ({out.get('parsing_error')})")
 
 
 def _ev(node: str, msg: str, state: AgentState | None = None, **extra) -> list[dict]:
@@ -120,10 +141,10 @@ def build_hypothesis(state: AgentState) -> dict:
             "field names, no dates.\n\n" + DOMAIN_FACTS)),
         HumanMessage(content=f"Anomaly (attempt {attempt}):\n{_anomaly_brief(g)}{history}"),
     ]
-    h: Hypothesis = llm().with_structured_output(Hypothesis).invoke(msgs)
+    h, usage = ask(Hypothesis, msgs)
     return {"hypothesis": h.model_dump(), "attempt": attempt,
             "trace": _ev("build_hypothesis", f"query={h.query!r} types={h.doc_types}",
-                         {**state, "attempt": attempt})}
+                         {**state, "attempt": attempt}, llm=usage)}
 
 
 def self_critique(state: AgentState) -> dict:
@@ -146,7 +167,7 @@ def self_critique(state: AgentState) -> dict:
             f"Anomaly:\n{_anomaly_brief(g)}\n\nCurrent hypothesis: {state['hypothesis']['rationale']}\n\n"
             f"Retrieved documents:\n{_docs_block(docs) or '(none)'}")),
     ]
-    c: RetrievalCritique = llm().with_structured_output(RetrievalCritique).invoke(msgs)
+    c, usage = ask(RetrievalCritique, msgs)
     crit = c.model_dump()
     valid = {d["slug"] for d in docs}
     crit["supporting_doc_slugs"] = [s for s in crit["supporting_doc_slugs"] if s in valid]
@@ -161,7 +182,7 @@ def self_critique(state: AgentState) -> dict:
         "critique": crit}]
     return {"critique": crit, "attempts_log": log,
             "trace": _ev("self_critique", f"sufficient={crit['sufficient']} confidence={crit['confidence']}: "
-                         f"{crit['reasoning'][:200]}", state)}
+                         f"{crit['reasoning'][:200]}", state, llm=usage)}
 
 
 def generate_chart(state: AgentState) -> dict:
@@ -175,9 +196,11 @@ def generate_chart(state: AgentState) -> dict:
                                "Call the tools; do not answer in text.")),
         HumanMessage(content=f"Anomaly:\n{_anomaly_brief(g)}\n\nAvailable breakdowns (metric:dimension): {dims}"),
     ]
-    charts, notes = [], []
+    charts, notes, usage = [], [], None
     try:
+        t = time.perf_counter()
         ai = llm().bind_tools(CHART_TOOLS, tool_choice="required").invoke(msgs)
+        usage = _usage(ai, t)
         calls = ai.tool_calls[:2]
     except Exception as e:  # tool-calling failure should not kill the investigation
         calls, notes = [], [f"tool selection failed: {e}"]
@@ -211,7 +234,7 @@ def generate_chart(state: AgentState) -> dict:
             "current": state["current"] + 1, "attempt": 0, "attempts_log": [], "retrieved": [],
             "hypothesis": None, "critique": None,
             "trace": _ev("generate_chart", f"{[c['tool'] for c in charts]} status={investigation['status']}"
-                         + (f" notes={notes}" if notes else ""), state)}
+                         + (f" notes={notes}" if notes else ""), state, llm=usage)}
 
 
 def synthesize_report(state: AgentState) -> dict:
@@ -253,7 +276,7 @@ def synthesize_report(state: AgentState) -> dict:
             "and anything needing follow-up are negative.\n\n" + DOMAIN_FACTS)),
         HumanMessage(content=f"Week of {state['week_start']}\n\n" + "\n\n".join(blocks)),
     ]
-    r: Report = llm().with_structured_output(Report).invoke(msgs)
+    r, usage = ask(Report, msgs)
     report = r.model_dump()
 
     by_id = {inv["group"]["id"]: inv for inv in invs}
@@ -292,7 +315,8 @@ def synthesize_report(state: AgentState) -> dict:
     warn = f" WARNING ungrounded numbers in summary: {report['summary_warnings']}" if report["summary_warnings"] else ""
     return {"report": report, "trace": _ev("synthesize_report",
                                            f"{len(fixed)} findings, "
-                                           f"{sum(f['status'] == 'confirmed' for f in fixed)} confirmed{warn}")}
+                                           f"{sum(f['status'] == 'confirmed' for f in fixed)} confirmed{warn}",
+                                           llm=usage)}
 
 
 def _ungrounded_numbers(summary: str, source: str) -> list[str]:
