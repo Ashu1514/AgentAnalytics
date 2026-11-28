@@ -81,8 +81,10 @@ _emb_cache: dict[str, object] = {}
 
 def _boto_config():
     from botocore.config import Config
-    # New AWS accounts have low Bedrock quotas: back off and retry instead of failing the run.
-    return Config(retries={"max_attempts": 8, "mode": "adaptive"}, read_timeout=120)
+    # Back off and retry short throttling bursts, but fail fast on a hard quota
+    # (8 adaptive retries took ~5 minutes per call when the account quota was 0).
+    attempts = int(os.getenv("BEDROCK_MAX_ATTEMPTS", "4"))
+    return Config(retries={"max_attempts": attempts, "mode": "adaptive"}, read_timeout=120)
 
 
 def chat_model(provider: str):
