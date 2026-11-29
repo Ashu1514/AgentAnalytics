@@ -138,6 +138,24 @@ summary { cursor:pointer; padding:10px 12px; font-weight:600; font-size:13px; di
 .copy { border:1px solid var(--line); background:var(--surface); border-radius:6px; padding:2px 8px; font-size:12px; font-weight:500; }
 pre { margin:0; padding:12px; overflow:auto; max-height:60vh; font:12px/1.5 var(--mono); border-top:1px solid var(--line); background:var(--surface); }
 .empty { padding:40px 20px; text-align:center; color:var(--ink2); }
+[hidden] { display:none !important; }
+
+/* re-run */
+.hbtn { border:1px solid var(--line); background:var(--surface); border-radius:8px; padding:5px 12px; display:inline-flex; gap:6px; align-items:center; font-size:12.5px; font-weight:500; }
+.hbtn:hover { border-color:var(--ink3); }
+.hbtn.primary { background:var(--ink); color:var(--surface); border-color:var(--ink); }
+.hbtn[disabled] { opacity:.5; cursor:not-allowed; }
+dialog { border:1px solid var(--line); border-radius:14px; background:var(--surface); color:var(--ink); padding:0; width:min(620px, calc(100vw - 32px)); }
+dialog::backdrop { background:rgba(10,10,10,.4); }
+.dlg-h { padding:16px 20px; border-bottom:1px solid var(--line); display:flex; justify-content:space-between; align-items:center; gap:12px; }
+.dlg-h h2 { font-size:18px; }
+.dlg-b { padding:18px 20px; display:grid; gap:12px; }
+.dlg-f { padding:14px 20px; border-top:1px solid var(--line); display:flex; justify-content:space-between; gap:10px; align-items:center; flex-wrap:wrap; }
+.x { border:0; background:transparent; font-size:20px; line-height:1; color:var(--ink2); padding:2px 6px; }
+.note { font-size:12.5px; color:var(--ink2); background:var(--sunken); border:1px solid var(--line); border-radius:8px; padding:10px 12px; overflow-wrap:anywhere; }
+.note.bad { background:var(--bad-bg); color:var(--bad); border-color:transparent; }
+.progress .now { font-weight:600; font-size:13px; }
+.progress ol { margin:6px 0 0; padding-left:18px; font-size:12px; color:var(--ink2); max-height:160px; overflow:auto; }
 @media (prefers-reduced-motion: no-preference) { .run, .tabs button { transition:border-color .12s, box-shadow .12s, color .12s; } }
 </style></head>
 <body>
@@ -162,6 +180,15 @@ pre { margin:0; padding:12px; overflow:auto; max-height:60vh; font:12px/1.5 var(
   </aside>
   <section class="detail" id="detail"></section>
 </main>
+
+<dialog id="dlg-rerun" aria-labelledby="rr-title">
+  <div class="dlg-h"><h2 id="rr-title">Re-run this week?</h2><button class="x" data-close aria-label="Close">×</button></div>
+  <div class="dlg-b" id="rr-body"></div>
+  <div class="dlg-f"><span class="faint mono" id="rr-hint"></span>
+    <div style="display:flex;gap:8px"><button class="hbtn" data-close type="button">Cancel</button>
+      <button class="hbtn primary" id="rr-start" type="button">Delete and re-run</button></div>
+  </div>
+</dialog>
 
 <script id="runs-data" type="application/json">{{ data }}</script>
 <script>
@@ -238,7 +265,8 @@ function renderDetail() {
         <div style="display:flex;gap:6px;flex-wrap:wrap">
           ${c ? `<span class="pill good">✓ ${c} cause${c > 1 ? "s" : ""} confirmed</span>` : ""}
           ${n - c ? `<span class="pill warn">⚠ ${n - c} need${n - c === 1 ? "s" : ""} manual review</span>` : ""}
-          <span class="pill neutral num">${fmtTime(r.created)}</span>
+          ${llmPill(r)}<span class="pill neutral num">${fmtTime(r.created)}</span>
+          <button class="hbtn primary" id="open-rerun" type="button">↻ Re-run this week</button>
         </div>
       </div>
       <p class="summary">${summaryHTML(r.report)}</p>
@@ -246,6 +274,7 @@ function renderDetail() {
     <div class="tabs" role="tablist">${tabs.map(([k, l, cnt]) =>
       `<button role="tab" data-tab="${k}" aria-selected="${tab === k}">${l}${cnt != null ? `<span class="count num">${cnt}</span>` : ""}</button>`).join("")}</div>
     <div class="panel" id="panel"></div>`;
+  $("open-rerun").onclick = openRerun;
   document.querySelectorAll("[data-tab]").forEach(b => b.onclick = () => {
     tab = b.dataset.tab; try { localStorage.setItem("rs-tab", tab); } catch (e) {}
     renderDetail();
@@ -309,7 +338,7 @@ function renderTrace() {
       return `<li style="--kc:var(--${k})">
         <span class="time num">${esc((e.ts || "").slice(11))}</span>
         <span><span class="node" style="--kc:var(--${k})">${esc(e.node)}</span><span class="ctx">${esc(what)}</span></span>
-        <span class="msg">${e.anomaly ? `<span class="ctx">${esc(e.anomaly)} · attempt ${e.attempt}</span>` : ""}${esc(e.message)}</span>
+        <span class="msg">${e.anomaly ? `<span class="ctx">${esc(e.anomaly)} · attempt ${e.attempt}</span>` : ""}${esc(e.message)}${e.llm ? `<span class="ctx">${(e.llm.ms / 1000).toFixed(1)} s${e.llm.tokens_in != null ? ` · ${e.llm.tokens_in.toLocaleString()} in / ${(e.llm.tokens_out || 0).toLocaleString()} out tokens` : ""}${e.llm.retried ? " · retried" : ""}</span>` : ""}</span>
       </li>`;
     }).join("")}</ol>` : `<div class="empty">No trace recorded.</div>`}`;
 }
@@ -328,6 +357,64 @@ function renderRaw() {
     setTimeout(() => b.textContent = "Copy", 1500);
   });
 }
+
+/* ---------------- LLM cost / latency ---------------- */
+function llmPill(r) {
+  const calls = r.trace.filter(e => e.llm);
+  if (!calls.length) return "";
+  const ms = calls.reduce((a, e) => a + (e.llm.ms || 0), 0);
+  const tin = calls.reduce((a, e) => a + (e.llm.tokens_in || 0), 0), tout = calls.reduce((a, e) => a + (e.llm.tokens_out || 0), 0);
+  return `<span class="pill neutral num" title="${tin.toLocaleString()} input / ${tout.toLocaleString()} output tokens">${calls.length} LLM calls · ${(ms / 1000).toFixed(1)} s · ${(tin + tout).toLocaleString()} tokens</span>`;
+}
+
+/* ---------------- re-run (needs the API) ---------------- */
+const LIVE = /^https?:$/.test(location.protocol);
+let polling = null;
+async function api(path, opts = {}) {
+  const res = await fetch(path, {headers: {"Content-Type": "application/json"}, ...opts});
+  const j = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(typeof j.detail === "string" ? j.detail : res.statusText);
+  return j;
+}
+document.querySelectorAll("dialog [data-close]").forEach(b => b.onclick = () => b.closest("dialog").close());
+function openRerun() {
+  if (!polling) {
+    $("rr-hint").textContent = ""; $("rr-title").textContent = "Re-run this week?";
+    if (!LIVE) {
+      $("rr-body").innerHTML = `<div class="note">This page was opened straight from disk. To re-run, start the API with <code>uvicorn api.main:app</code> and open <code>http://localhost:8000/dashboard</code>.</div>`;
+      $("rr-start").disabled = true;
+    } else {
+      $("rr-start").disabled = false;
+      $("rr-body").innerHTML = `
+        <div class="note bad"><b>This report will be deleted.</b> Its email, investigation, trace and charts (run <code>${esc(current.id)}</code>) are removed and replaced by the new run.</div>
+        <p class="muted" style="margin:0">The agent runs week <b class="num">${esc(current.week_start)}</b> again. The old report is deleted only after the new run succeeds; if the new run fails, the old report is kept.</p>
+        <div class="progress" id="rr-progress"></div>`;
+    }
+  }
+  $("dlg-rerun").showModal();
+}
+$("rr-start").onclick = async () => {
+  $("rr-start").disabled = true; $("rr-title").textContent = "Re-running…";
+  const week = current.week_start;
+  try {
+    const job = await api("/runs", {method: "POST", body: JSON.stringify({week_start: week})});
+    $("rr-hint").textContent = `new run ${job.id}`;
+    const tick = async () => {
+      const r = await api(`/runs/${job.id}`);
+      const t = r.trace || [];
+      $("rr-progress").innerHTML = `<div class="now">${r.status === "running" ? `${esc(r.current_node || "starting")}${r.current_anomaly ? ` · ${esc(r.current_anomaly)} · attempt ${r.attempt}` : ""}` : esc(r.status)}
+          ${r.anomalies_total ? `<span class="faint num"> · ${r.anomalies_done}/${r.anomalies_total} anomalies done</span>` : ""}</div>
+        <ol>${t.slice(-8).map(e => `<li><b>${esc(e.node)}</b> ${esc(String(e.message).slice(0, 140))}</li>`).join("")}</ol>`;
+      if (r.status === "completed") { clearInterval(polling); polling = null; location.href = `/dashboard#run-${job.id}`; }
+      if (r.status === "failed") { clearInterval(polling); polling = null; $("rr-title").textContent = "Re-run failed";
+        $("rr-progress").insertAdjacentHTML("beforeend", `<div class="note bad">The existing report was kept. ${esc(r.error || "")}</div>`); }
+    };
+    polling = setInterval(() => tick().catch(() => {}), 1500); tick();
+  } catch (e) {
+    $("rr-progress").innerHTML = `<div class="note bad">${esc(e.message)}</div>`;
+    $("rr-start").disabled = false; $("rr-title").textContent = "Re-run this week?";
+  }
+};
 
 function setFilter(f) {
   filter = f;
