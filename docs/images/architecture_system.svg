@@ -1,0 +1,126 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1140 760" width="1140" height="760" role="img"><style>:root {
+  --bg: #f6f5f1; --surface: #ffffff; --ink: #1c2330; --muted: #5f6877; --line: #7d8696;
+  --frame: #e3e1da; --frame-bg: #efede7;
+  --det-bg: #eaf2fd; --det: #2a78d6;
+  --llm-bg: #fdede5; --llm: #eb6834;
+  --rag-bg: #e3f4ef; --rag: #16866f;
+  --tool-bg: #f0eafb; --tool: #7a52c7;
+  --store-bg: #f1f1ee; --store: #6b7280;
+  --api-bg: #1c2330; --api: #1c2330; --api-ink: #f6f5f1;
+  --route-bg: #fff7dc; --route: #b58a00;
+  --agent-bg: #fbfaf7;
+}
+/* svg */
+.n { stroke-width: 1.6; }
+.n.det { fill: var(--det-bg); stroke: var(--det); }
+.n.llm { fill: var(--llm-bg); stroke: var(--llm); }
+.n.rag { fill: var(--rag-bg); stroke: var(--rag); }
+.n.tool { fill: var(--tool-bg); stroke: var(--tool); }
+.n.store { fill: var(--store-bg); stroke: var(--store); }
+.n.api { fill: var(--api-bg); stroke: var(--api); }
+.n.user { fill: var(--surface); stroke: var(--ink); stroke-dasharray: 5 4; }
+.n.route { fill: var(--route-bg); stroke: var(--route); }
+.n.term { fill: var(--ink); stroke: var(--ink); }
+.n.agent { fill: var(--agent-bg); stroke: var(--llm); stroke-width: 2; }
+.frame { fill: var(--frame-bg); stroke: var(--frame); stroke-width: 1.2; }
+.panel { fill: var(--bg); stroke: var(--frame); stroke-width: 1.2; }
+.frame-t { font: 600 11.5px Inter, system-ui, sans-serif; letter-spacing: .08em; fill: var(--muted); }
+text { font-family: Inter, system-ui, -apple-system, "Segoe UI", sans-serif; }
+.t { font-size: 14px; font-weight: 600; fill: var(--ink); text-anchor: middle; }
+.t.sm { font-size: 13px; }
+.t.mono { font-family: "JetBrains Mono", ui-monospace, Menlo, monospace; font-size: 13.5px; }
+.s { font-size: 11.5px; fill: var(--muted); text-anchor: middle; }
+.s.mono, .lbl.mono { font-family: "JetBrains Mono", ui-monospace, Menlo, monospace; font-size: 11px; }
+.s.ink { fill: var(--ink); }
+.n.api + text, .n.api + text + text { fill: var(--api-ink); }
+.term-t { fill: var(--bg); font-size: 12px; letter-spacing: .08em; }
+.lbl { font-size: 12px; fill: var(--ink); }
+.lbl.muted { fill: var(--muted); }
+.lbl.em { font-weight: 600; fill: var(--ink); }
+.callout-h { font-size: 11.5px; font-weight: 600; letter-spacing: .08em; fill: var(--ink); }
+.edge { fill: none; stroke: var(--line); stroke-width: 1.6; }
+.edge.dash { stroke-dasharray: 6 5; }
+.ah { fill: var(--line); }
+</style><rect width="100%" height="100%" fill="#ffffff"/><title id="d1t">High-level design: data, detection, knowledge base, agent and delivery</title><defs><marker id="ah1" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="ah"/></marker></defs>
+<rect x="20" y="120" width="820" height="150" rx="14" class="frame"/><text x="36" y="142" class="frame-t">KNOWLEDGE BASE  ·  indexing, runs when docs change</text>
+<rect x="20" y="300" width="1100" height="410" rx="14" class="frame"/><text x="36" y="322" class="frame-t">WEEKLY RUN  ·  one run per week_start</text>
+<rect x="40" y="30" width="220" height="64" rx="10" class="n user"/>
+<text x="150.0" y="67.0" class="t">You / leadership</text>
+<rect x="320" y="30" width="500" height="64" rx="10" class="n api"/>
+<text x="570.0" y="67.0" class="t">FastAPI  ·  api/main.py</text>
+<path d="M260,62 H320" class="edge" marker-end="url(#ah1)"/>
+<rect x="40" y="160" width="220" height="84" rx="10" class="n det"/>
+<text x="150.0" y="207.0" class="t">Markdown docs</text>
+<rect x="320" y="160" width="220" height="84" rx="10" class="n rag"/>
+<text x="430.0" y="207.0" class="t">Indexer</text>
+<path class="n store" d="M600,167 A110.0,7 0 0 1 820,167 V237 A110.0,7 0 0 1 600,237 Z"/>
+<ellipse cx="710.0" cy="167" rx="110.0" ry="7" class="n store"/>
+<text x="710.0" y="210.5" class="t">Qdrant (Docker)</text>
+<path d="M260,202 H320" class="edge" marker-end="url(#ah1)"/>
+<path d="M540,202 H600" class="edge" marker-end="url(#ah1)"/>
+<path d="M430,94 V160" class="edge" marker-end="url(#ah1)"/>
+<text x="438" y="132" class="lbl" text-anchor="start">POST /documents</text>
+<text x="688" y="132" class="lbl" text-anchor="end">embed + upsert</text>
+<path class="n store" d="M40,347 A110.0,7 0 0 1 260,347 V397 A110.0,7 0 0 1 40,397 Z"/>
+<ellipse cx="150.0" cy="347" rx="110.0" ry="7" class="n store"/>
+<text x="150.0" y="380.5" class="t">RavenStack dataset</text>
+<rect x="40" y="430" width="220" height="64" rx="10" class="n det"/>
+<text x="150.0" y="467.0" class="t">Synthetic injection</text>
+<rect x="40" y="520" width="220" height="64" rx="10" class="n det"/>
+<text x="150.0" y="557.0" class="t">Weekly rollups</text>
+<path class="n store" d="M40,617 A110.0,7 0 0 1 260,617 V667 A110.0,7 0 0 1 40,667 Z"/>
+<ellipse cx="150.0" cy="617" rx="110.0" ry="7" class="n store"/>
+<text x="150.0" y="650.5" class="t">SQLite · RavenStack.db</text>
+<path d="M150,404 V430" class="edge" marker-end="url(#ah1)"/>
+<path d="M150,494 V520" class="edge" marker-end="url(#ah1)"/>
+<path d="M150,584 V610" class="edge" marker-end="url(#ah1)"/>
+<rect x="320" y="520" width="220" height="154" rx="10" class="n det"/>
+<text x="430.0" y="602.0" class="t">Anomaly detector</text>
+<text x="430.0" y="506" class="lbl em" text-anchor="middle">statistics only, no LLM</text>
+<path d="M260,642 H320" class="edge" marker-end="url(#ah1)"/>
+<rect x="600" y="340" width="220" height="334" rx="12" class="n agent"/>
+<text x="710" y="375" class="t">LangGraph agent</text>
+<rect x="625" y="400" width="170" height="28" rx="7" class="n llm"/>
+<text x="710" y="418.5" class="s mono ink">build_hypothesis</text>
+<path d="M710,428 V438" class="edge" marker-end="url(#ah1)"/>
+<rect x="625" y="438" width="170" height="28" rx="7" class="n rag"/>
+<text x="710" y="456.5" class="s mono ink">retrieve_context</text>
+<path d="M710,466 V476" class="edge" marker-end="url(#ah1)"/>
+<rect x="625" y="476" width="170" height="28" rx="7" class="n llm"/>
+<text x="710" y="494.5" class="s mono ink">self_critique</text>
+<path d="M710,504 V514" class="edge" marker-end="url(#ah1)"/>
+<rect x="625" y="514" width="170" height="28" rx="7" class="n tool"/>
+<text x="710" y="532.5" class="s mono ink">generate_chart</text>
+<path d="M710,542 V552" class="edge" marker-end="url(#ah1)"/>
+<rect x="625" y="552" width="170" height="28" rx="7" class="n llm"/>
+<text x="710" y="570.5" class="s mono ink">synthesize_report</text>
+<path d="M710,580 V590" class="edge" marker-end="url(#ah1)"/>
+<rect x="625" y="590" width="170" height="28" rx="7" class="n det"/>
+<text x="710" y="608.5" class="s mono ink">send_email</text>
+<path d="M795,490 H808 V414 H795" class="edge" marker-end="url(#ah1)"/>
+<path d="M540,600 H600" class="edge" marker-end="url(#ah1)"/>
+<text x="570" y="592" class="lbl" text-anchor="middle">groups</text>
+<path d="M710,244 V340" class="edge" marker-end="url(#ah1)"/>
+<text x="718" y="292" class="lbl" text-anchor="start">filter → top-k</text>
+<path d="M820,62 H850 V320 H790 V340" class="edge" marker-end="url(#ah1)"/>
+<text x="862" y="150" class="lbl" text-anchor="start">POST /runs  or  CLI</text>
+<text x="862" y="166" class="lbl muted" text-anchor="start">BackgroundTasks job</text>
+<rect x="880" y="340" width="220" height="64" rx="10" class="n tool"/>
+<text x="990.0" y="377.0" class="t">Charts</text>
+<rect x="880" y="430" width="220" height="64" rx="10" class="n det"/>
+<text x="990.0" y="467.0" class="t">Email render</text>
+<path class="n store" d="M880,527 A110.0,7 0 0 1 1100,527 V577 A110.0,7 0 0 1 880,577 Z"/>
+<ellipse cx="990.0" cy="527" rx="110.0" ry="7" class="n store"/>
+<text x="990.0" y="560.5" class="t">Run outputs</text>
+<rect x="880" y="610" width="220" height="64" rx="10" class="n api"/>
+<text x="990.0" y="647.0" class="t">Dashboard</text>
+<path d="M820,372 H880" class="edge" marker-end="url(#ah1)"/>
+<path d="M820,462 H880" class="edge" marker-end="url(#ah1)"/>
+<path d="M820,552 H880" class="edge" marker-end="url(#ah1)"/>
+<path d="M990,404 V430" class="edge" marker-end="url(#ah1)"/>
+<path d="M990,494 V520" class="edge" marker-end="url(#ah1)"/>
+<path d="M990,584 V610" class="edge" marker-end="url(#ah1)"/>
+<path d="M990,674 V742 H8 V62 H40" class="edge dash" marker-end="url(#ah1)"/>
+<!-- <text x="500" y="736" class="lbl muted" text-anchor="middle">you review the email, investigation and trace in the browser -->
+  
+</svg>
