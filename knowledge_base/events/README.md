@@ -19,7 +19,9 @@ Two rules govern how these docs should be written:
 
 A specific, one-off dated incident: an outage, a pricing-page change, a marketing campaign, a data migration, a major customer's public incident, etc. Each file documents something that happened on (or during) a known date or date range and may plausibly explain an anomaly observed in that specific week.
 
-**No `business_event` files exist in this directory yet.** Specific anomaly weeks for synthetic testing have not been chosen, and fabricating dated events ahead of that decision would poison the knowledge base with false grounding — the agent would end up "explaining" anomalies using invented incidents that never happened and don't correspond to whatever synthetic anomalies eventually get injected. Do not create speculative `business_event` files. Add them here only once real anomaly dates are finalized, and ensure each one is written to match an actual planned or injected event.
+The `business_event` files here are the ground truth for evaluation. Each one matches an incident injected by `pipeline/inject.py` (or, for `2024-12-23_year_end_plan_review.md`, a natural spike in the data), so a run can be checked against a known cause. One injected incident, the 2024-12-09 Enterprise → Pro downgrades, deliberately has **no** document: it tests that the agent reports "cause unconfirmed" instead of borrowing a nearby event.
+
+Do not create speculative `business_event` files. A dated event that never happened poisons the knowledge base with false grounding: the agent would "explain" anomalies with invented incidents. Add one only when it matches an actual planned or injected event.
 
 ## Frontmatter schema
 
